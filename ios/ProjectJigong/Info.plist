@@ -6,6 +6,8 @@
 	<string>项目记工</string>
 	<key>CFBundleName</key>
 	<string>项目记工</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.xingchen.jigong</string>
 	<key>CFBundleShortVersionString</key>
