@@ -16,6 +16,8 @@ def main():
         data = b"".join(open(p, "rb").read() for p in parts)
         with open(os.path.join(ROOT, rel), "wb") as f:
             f.write(data)
+        for part in parts:
+            os.remove(part)
         print(f"reassembled {rel} from {len(parts)} parts ({len(data)} bytes)")
 
 
