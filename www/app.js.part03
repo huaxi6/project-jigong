@@ -1,4 +1,4 @@
-        + ' <span class="gray" style="font-size:13px;font-weight:400">' + (p.type === 'team' ? '班组记工' : '个人记工') + '</span></div>'
+tyle="font-size:13px;font-weight:400">' + (p.type === 'team' ? '班组记工' : '个人记工') + '</span></div>'
         + '<div class="sum-box" style="margin-top:12px"><div><div class="lab">工钱 (元)</div><div class="val blue">' + money(b.wage) + '</div></div>'
         + '<div><div class="lab">未结算 (元)</div><div class="val orange">' + money(b.unsettled) + '</div></div></div>'
         + statRow('上班/加班', null, '上班' + fmtNum(b.gong) + '个工 ｜ 加班' + fmtNum(b.ot) + '小时', 'flow-project', p.id)
@@ -664,3 +664,13 @@ function renderBatchPdfSheet() {
     + '</div>'
     + '<div class="sh-foot"><button class="btn-primary" data-act="bpdf-generate"'
     + (batchPdf.selected.length ? '' : ' disabled') + '>'
+    + (batchPdf.selected.length ? '生成 ' + batchPdf.selected.length + ' 份 PDF' : '先选工人')
+    + '</button></div>');
+}
+function generateBatchPdfs() {
+  collectBatchPdf();
+  if (batchPdfGenerating) return;
+  var list = batchPdf.selected.slice();
+  if (!list.length) { toast('先选工人'); return; }
+  var proj = projById(batchPdf.projectId);
+  if (!proj) { toast('请选

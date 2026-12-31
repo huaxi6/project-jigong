@@ -1,5 +1,5 @@
 'use strict';
-/* 项目记工 v1.0.24：本地单机记工（日历/统计/项目/我的 + 记工/借支结算）。
+/* 项目记工 v1.0.25：本地单机记工（日历/统计/项目/我的 + 记工/借支结算）。
    数据存 localStorage，覆盖更新保留。核心计算函数在文件前部，可被 node 测试直接 require。 */
 
 /* ================= 核心逻辑（纯函数） ================= */
@@ -416,7 +416,7 @@ function buildPdfFromJpegs(images) {
 
 /* ---------- GitHub 更新检查（纯函数） ---------- */
 var GITHUB_REPO = 'huaxi6/project-jigong';
-var APP_VERSION = '1.0.24';
+var APP_VERSION = '1.0.25';
 function parseVersion(v) {
   var m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -455,7 +455,7 @@ function shouldPromptUpdate(current, latest, snooze, today) {
   return true;
 }
 
-/* 自定义备份位置显示名：安卓文件 URI 优先，其次旧版/iOS 文件夹 URI，未设置=下载文件夹 */
+/* 自定义备份位置显示名：任意路径优先，其次备份文件（含父文件夹名），其次文件夹 URI */
 function backupPlaceLabelFor(s) {
   if (!s) return '下载文件夹';
   if (s.backupDirPath) return s.backupDirPath + '/记工自动备份.json';
@@ -712,6 +712,22 @@ window.__backupFilePicked = function (uri, name) {
   toast('备份位置已设为「' + state.backupFileName + '」');
 };
 /* 原生选择失败回调（取消/授权失败）：明确提示，不静默像没选中 */
+/* iOS 书签 stale 时原生重建后回调：静默更新存档书签，不触发备份不弹窗 */
+window.__backupBookmarkRefreshed = function (kind, uri, name) {
+  if (!uri) return;
+  if (kind === 'file' && state.backupFileUri) {
+    state.backupFileUri = String(uri);
+    if (name) state.backupFileName = String(name);
+  } else if (kind === 'dir' && state.backupDirUri) {
+    state.backupDirUri = String(uri);
+    if (name) state.backupDirName = String(name);
+  } else return;
+  try {
+    var text = JSON.stringify(state);
+    localStorage.setItem(LS_BAK_KEY, text);
+    localStorage.setItem(LS_KEY, text);
+  } catch (e) {}
+};
 window.__backupDirPickFailed = function (msg) {
   toast(msg || '没选上备份位置，请重新选择保存位置再试');
 };
@@ -775,11 +791,4 @@ function save() {
     localStorage.setItem(LS_BAK_KEY, text);
     localStorage.setItem(LS_KEY, text);
   } catch (e) { toast('保存失败：存储空间不足，可删掉照片或导出备份后清理'); return; }
-  if (suppressAutoBackupOnce) { suppressAutoBackupOnce = false; return; }
-  dataLostSuspect = false; /* 用户已产生新数据，恢复自动备份 */
-  scheduleAutoBackup();
-}
-/* 导入/恢复共用：覆盖当前数据（调用前已二次确认） */
-function applyImportedState(s, msg) {
-  state = normalizeState(s) || s;
-  calProject();
+  if (suppressAutoBackupOnce) { suppressAutoBackupOnce 

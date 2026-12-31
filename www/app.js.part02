@@ -1,3 +1,11 @@
+= false; return; }
+  dataLostSuspect = false; /* 用户已产生新数据，恢复自动备份 */
+  scheduleAutoBackup();
+}
+/* 导入/恢复共用：覆盖当前数据（调用前已二次确认） */
+function applyImportedState(s, msg) {
+  state = normalizeState(s) || s;
+  calProject();
   if (state.lastProjectId && !projById(state.lastProjectId)) state.lastProjectId = '';
   ui.statsProjId = ''; ui.statsWorker = '';
   applyTheme();
@@ -806,3 +814,4 @@ function viewStats() {
     var cards = cardList.map(function (p) {
       var b = s.byProject[p.id] || { wage: 0, jie: 0, jiesuan: 0, gong: 0, ot: 0, liangCount: 0, unsettled: 0 };
       return '<div class="card"><div style="font-size:18px;font-weight:700">' + esc(p.name)
+        + ' <span class="gray" s

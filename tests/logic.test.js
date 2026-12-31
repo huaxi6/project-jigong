@@ -398,7 +398,7 @@ eq(L.parseGithubRelease({ tag_name: 'nightly' }, 'android'), null, '非版本tag
 
 /* v1.0.23 全新安装预置项目名 + 老数据不改名 */
 eq(L.DEFAULT_PROJECT_NAME, '未命名', '全新安装预置项目名为未命名');
-eq(L.APP_VERSION, '1.0.24', '版本号1.0.24');
+eq(L.APP_VERSION, '1.0.25', '版本号1.0.25');
 const oldState = { role: 'leader', projects: [
     { id: 'a', name: '银川1', type: 'team', workers: ['张师傅'] },
     { id: 'b', name: '银川1', type: 'personal', workers: [] }],
@@ -411,6 +411,9 @@ eq(migrated.records[0].amount, 500, '老数据记录金额不动');
 ok(L.shouldPromptUpdate('1.0.23', L.parseGithubRelease(
   { tag_name: 'v1.0.24', assets: rel.assets }, 'android'), null, '2026-12-31'),
   'v1.0.23收到v1.0.24弹窗');
+ok(L.shouldPromptUpdate('1.0.24', L.parseGithubRelease(
+  { tag_name: 'v1.0.25', assets: rel.assets }, 'ios'), null, '2027-01-01'),
+  'v1.0.24收到v1.0.25弹窗');
 
 /* v1.0.23 自定义备份位置：文件 URI 优先、旧文件夹兼容、默认下载 */
 const bkFile = L.normalizeState({ projects: [], records: [], backupFileUri: 'content://doc/1', backupFileName: '记工自动备份.json', backupDirUri: 'content://tree/old', backupDirName: '旧文件夹' });
@@ -427,4 +430,12 @@ const bkPath = L.normalizeState({ projects: [], records: [], backupDirPath: '/st
 eq(bkPath.backupDirPath, '/storage/emulated/0/Tencent/记工', '任意路径保留');
 eq(L.backupPlaceLabelFor(bkPath), '/storage/emulated/0/Tencent/记工/记工自动备份.json', '任意路径标签优先');
 eq(L.normalizeState({ projects: [], records: [] }).backupDirPath, '', '老数据补空任意路径');
+
+/* v1.0.25 iOS：文件位置显示带父文件夹，文件夹位置标签不变 */
+eq(L.backupPlaceLabelFor({ backupFileUri: 'b64file', backupFileName: '记工备份 / 记工自动备份.json' }),
+  '记工备份 / 记工自动备份.json', 'iOS文件位置显示父文件夹');
+eq(L.backupPlaceLabelFor({ backupFileUri: 'b64file', backupFileName: '记工备份 / 记工自动备份 2.json' }),
+  '记工备份 / 记工自动备份 2.json', '冲突生成2号文件如实显示');
+eq(L.backupPlaceLabelFor({ backupDirUri: 'b64dir', backupDirName: '记工备份' }),
+  '记工备份 / 记工自动备份.json', 'iOS文件夹位置标签');
 console.log(`逻辑测试全部通过：${n} 条断言`);

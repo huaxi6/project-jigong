@@ -1,32 +1,4 @@
-    const report = window.__jigongPdf.buildCalendarReport(true);
-    const hidden = window.__jigongPdf.buildCalendarReport(false);
-    return {
-      filename: report.filename, rows: report.rows.length,
-      totals: report.totals, subtitle: report.subtitle, title: report.title,
-      summary: report.summary, showWage: report.showWage,
-      cols: window.__jigongPdf.pdfColumns(report.showProject, true).map(c => c.key),
-      hiddenFilename: hidden.filename, hiddenShowWage: hidden.showWage,
-      hiddenCols: window.__jigongPdf.pdfColumns(hidden.showProject, false).map(c => c.key),
-      hiddenNotes: hidden.rows.map(r => r.notes.join('；')).join('|'),
-      restRow: report.rows[3], hiddenRestRow: hidden.rows[3],
-      allNotes: report.rows.map(r => r.notes.join('；')).join('|'),
-      hiddenSummary: hidden.summary, hiddenSubtitle: hidden.subtitle,
-      imgs: window.__jigongPdf.drawReportPages(report).map(cv => cv.toDataURL('image/png')),
-      hiddenImgs: window.__jigongPdf.drawReportPages(hidden).map(cv => cv.toDataURL('image/png'))
-    };
-  });
-  eq(pageImgs.rows, new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate(), 'PDF全月逐日行数');
-  function eq(a, b, msg) { assert.strictEqual(a, b, msg); checks++; console.log('  ok -', msg); }
-  eq(pageImgs.totals.wage, 1660, 'PDF合计工资=525+260+350+525');
-  eq(pageImgs.totals.gong, 3, 'PDF合计上班3个工');
-  eq(pageImgs.totals.ot, 6, 'PDF合计加班6小时');
-  ok(!pageImgs.title, 'PDF无大标题');
-  ok(!pageImgs.subtitle.includes('张三') && !pageImgs.subtitle.includes('姓名'), 'PDF副信息无姓名');
-  ok(pageImgs.subtitle.includes('项目：测试') && pageImgs.subtitle.includes('生成日期'), 'PDF副信息保留项目/月份/生成日期');
-  eq(pageImgs.summary.length, 2, 'PDF汇总只剩两项');
-  ok(pageImgs.summary[0][0] === '上班总个工' && pageImgs.summary[1][0] === '加班总小时', 'PDF汇总为个工+加班');
-  ok(!JSON.stringify(pageImgs.summary).includes('¥'), 'PDF汇总无金额');
-  ok(pageImgs.cols.includes('wage'), '显示版有当日工资列');
+des('wage'), '显示版有当日工资列');
   eq(pageImgs.hiddenShowWage, false, '隐藏版showWage=false');
   ok(!pageImgs.hiddenCols.includes('wage'), '隐藏版无当日工资列');
   ok(/^测试-\d{4}年\d{1,2}月\.pdf$/.test(pageImgs.hiddenFilename) && !/显示|隐藏|工资|工地记工|项目记工/.test(pageImgs.hiddenFilename), '隐藏版文件名只含项目月份无后缀: ' + pageImgs.hiddenFilename);
@@ -601,7 +573,7 @@
   const installFakeBridge = () => page.evaluate(() => {
     window.__fileCapture = null; window.__dirCapture = null;
     window.AndroidBridge = {
-      getVersion: () => '1.0.24', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      getVersion: () => '1.0.25', getUpdateSource: () => '', setUpdateUiOpen: () => {},
       listStorageDir: (path) => JSON.stringify(
         !path || path === '/storage/emulated/0'
           ? { path: '/storage/emulated/0', parent: '', needPermission: false,
@@ -676,3 +648,75 @@
   ok((await text('#sheet')).includes('MicroMsg') && (await text('#sheet')).includes('上一级'),
     '可进入任意子文件夹并返回上一级');
   await page.click('[data-act="backup-mkdir"]');
+  await page.waitForTimeout(300);
+  await page.fill('#sheet-input', '记工备份');
+  await page.click('[data-act="confirm-ok"]');
+  await page.waitForTimeout(300);
+  ok((await text('#sheet')).includes('/storage/emulated/0/Tencent/记工备份'),
+    '新建文件夹后进入新目录');
+  await page.click('[data-act="backup-use-dir"]');
+  await page.waitForTimeout(2600);
+  const pathCap = await page.evaluate(() => window.__pathCapture && {
+    dir: window.__pathCapture.dir,
+    inState: JSON.parse(window.__pathCapture.text).backupDirPath,
+    page: document.querySelector('#page').textContent });
+  ok(pathCap && pathCap.dir === '/storage/emulated/0/Tencent/记工备份'
+    && pathCap.inState === '/storage/emulated/0/Tencent/记工备份'
+    && pathCap.page.includes('/storage/emulated/0/Tencent/记工备份/记工自动备份.json'),
+    '选定任意文件夹后自动备份写该路径且状态显示完整路径');
+  await page.click('[data-act="restore-auto-backup"]');
+  await page.waitForTimeout(350);
+  ok((await text('#sheet')).includes('/storage/emulated/0/Tencent/记工备份/记工自动备份.json'),
+    '恢复来源为任意选定位置');
+  await page.click('[data-act="confirm-ok"]');
+  await page.waitForTimeout(500);
+  ok((await text('#page')).includes('任意位置恢复'), '从任意位置恢复成功');
+  /* 系统选择器备选仍可用 */
+  await page.click('[data-act="backup-dir-open"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="backup-dir-pick"]');
+  await page.waitForTimeout(2600); /* 选完 save 触发防抖自动备份覆写所选文件 */
+  const fileCap = await page.evaluate(() => window.__fileCapture && {
+    uri: window.__fileCapture.uri, name: window.__fileCapture.name,
+    inState: JSON.parse(window.__fileCapture.text).backupFileUri,
+    page: document.querySelector('#page').textContent
+  });
+  ok(fileCap && fileCap.uri === 'content://doc/backup-file'
+    && fileCap.name === '记工自动备份.json'
+    && fileCap.inState === 'content://doc/backup-file',
+    '选保存位置后自动备份覆写所选文件且 URI 进备份数据');
+  ok(fileCap.page.includes('备份位置') && fileCap.page.includes('上次备份')
+    && fileCap.page.includes('记工自动备份.json'),
+    '状态行显示实际写入位置为所选备份文件');
+  /* 恢复优先读自定义备份文件 */
+  await page.click('[data-act="restore-auto-backup"]');
+  await page.waitForTimeout(350);
+  ok((await text('#sheet')).includes('「记工自动备份.json」自动备份'),
+    '恢复确认注明来源为自定义备份文件');
+  await page.click('[data-act="confirm-ok"]');
+  await page.waitForTimeout(500);
+  ok((await text('#page')).includes('文件恢复'), '从自定义备份文件恢复成功');
+  /* 自定义文件失效：写入回退下载文件夹并提示重新选择 */
+  await page.evaluate(() => {
+    window.AndroidBridge.autoBackupToFile = (uri, name, text) => setTimeout(
+      () => window.__autoBackupResult(true, '下载文件夹', true), 30);
+    window.AndroidBridge.readAutoBackupFromFile = () => '';
+  });
+  await page.click('[data-act="auto-backup-now"]');
+  await page.waitForTimeout(500);
+  const failTxt = await text('#page');
+  ok(failTxt.includes('下载文件夹') && failTxt.includes('自定义位置失效，请重新选择'),
+    '自定义备份文件失效时回退下载文件夹且状态提示重新选择');
+  await page.click('[data-act="restore-auto-backup"]');
+  await page.waitForTimeout(350);
+  const fbSheet = await text('#sheet');
+  ok(fbSheet.includes('自定义备份位置读不到') && fbSheet.includes('下载文件夹'),
+    '恢复回退下载文件夹时明确提示');
+  await page.click('[data-act="confirm-ok"]');
+  await page.waitForTimeout(500);
+  ok((await text('#page')).includes('下载回退'), '回退下载文件夹恢复成功');
+  /* 旧版文件夹 URI 兼容：只有 backupDirUri 时仍写/读旧文件夹 */
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('jigong_v1'));
+    s.backupFileUri = ''; s.backupFileName = '';
+    s.ba

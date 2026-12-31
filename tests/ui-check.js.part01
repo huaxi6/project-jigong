@@ -150,7 +150,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(200);
   const mine = await text('#page');
-  ok(mine.includes('检查更新') && mine.includes('导出备份') && mine.includes('v1.0.24'), '我的页含更新/备份/版本');
+  ok(mine.includes('检查更新') && mine.includes('导出备份') && mine.includes('v1.0.25'), '我的页含更新/备份/版本');
   await shot('10-mine');
 
   /* 数据持久化：刷新后仍在 */
@@ -681,3 +681,32 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   fs.writeFileSync(path.join(DIR, pdfShare.name), pdfBuf);
   /* 把 PDF 两页渲染图存下来肉眼检查 */
   const pageImgs = await page.evaluate(() => {
+    const report = window.__jigongPdf.buildCalendarReport(true);
+    const hidden = window.__jigongPdf.buildCalendarReport(false);
+    return {
+      filename: report.filename, rows: report.rows.length,
+      totals: report.totals, subtitle: report.subtitle, title: report.title,
+      summary: report.summary, showWage: report.showWage,
+      cols: window.__jigongPdf.pdfColumns(report.showProject, true).map(c => c.key),
+      hiddenFilename: hidden.filename, hiddenShowWage: hidden.showWage,
+      hiddenCols: window.__jigongPdf.pdfColumns(hidden.showProject, false).map(c => c.key),
+      hiddenNotes: hidden.rows.map(r => r.notes.join('；')).join('|'),
+      restRow: report.rows[3], hiddenRestRow: hidden.rows[3],
+      allNotes: report.rows.map(r => r.notes.join('；')).join('|'),
+      hiddenSummary: hidden.summary, hiddenSubtitle: hidden.subtitle,
+      imgs: window.__jigongPdf.drawReportPages(report).map(cv => cv.toDataURL('image/png')),
+      hiddenImgs: window.__jigongPdf.drawReportPages(hidden).map(cv => cv.toDataURL('image/png'))
+    };
+  });
+  eq(pageImgs.rows, new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate(), 'PDF全月逐日行数');
+  function eq(a, b, msg) { assert.strictEqual(a, b, msg); checks++; console.log('  ok -', msg); }
+  eq(pageImgs.totals.wage, 1660, 'PDF合计工资=525+260+350+525');
+  eq(pageImgs.totals.gong, 3, 'PDF合计上班3个工');
+  eq(pageImgs.totals.ot, 6, 'PDF合计加班6小时');
+  ok(!pageImgs.title, 'PDF无大标题');
+  ok(!pageImgs.subtitle.includes('张三') && !pageImgs.subtitle.includes('姓名'), 'PDF副信息无姓名');
+  ok(pageImgs.subtitle.includes('项目：测试') && pageImgs.subtitle.includes('生成日期'), 'PDF副信息保留项目/月份/生成日期');
+  eq(pageImgs.summary.length, 2, 'PDF汇总只剩两项');
+  ok(pageImgs.summary[0][0] === '上班总个工' && pageImgs.summary[1][0] === '加班总小时', 'PDF汇总为个工+加班');
+  ok(!JSON.stringify(pageImgs.summary).includes('¥'), 'PDF汇总无金额');
+  ok(pageImgs.cols.inclu

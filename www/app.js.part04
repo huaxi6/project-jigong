@@ -1,13 +1,4 @@
-    + (batchPdf.selected.length ? '生成 ' + batchPdf.selected.length + ' 份 PDF' : '先选工人')
-    + '</button></div>');
-}
-function generateBatchPdfs() {
-  collectBatchPdf();
-  if (batchPdfGenerating) return;
-  var list = batchPdf.selected.slice();
-  if (!list.length) { toast('先选工人'); return; }
-  var proj = projById(batchPdf.projectId);
-  if (!proj) { toast('请选择项目'); return; }
+择项目'); return; }
   var showWage = batchPdf.showWage, y = batchPdf.y, m = batchPdf.m, pid = batchPdf.projectId;
   state.lastPdfShowWage = showWage;
   state.lastBatchProjectId = pid;
@@ -667,3 +658,15 @@ function flowItemHtml(r) {
     + '<span class="amt ' + (green ? 'green' : 'blue') + '">' + (r.kind === 'rest' ? '休' : '¥' + money(r.amount)) + '</span>'
     + '<span class="chev">›</span></button>';
 }
+function openFlow(title, filterFn, isRestore) {
+  if (isRestore) currentScreen = { type: 'flow', title: title, filterFn: filterFn };
+  else pushScreen({ type: 'flow', title: title, filterFn: filterFn });
+  var list = state.records.filter(filterFn).slice()
+    .sort(function (a, b) { return b.date.localeCompare(a.date) || b.createdAt - a.createdAt; });
+  var html = '', lastDate = '';
+  list.forEach(function (r) {
+    if (r.date !== lastDate) { lastDate = r.date; html += '<div class="flow-date">' + r.date + (r.date === todayStr() ? ' · 今天' : '') + '</div>'; }
+    html += flowItemHtml(r);
+  });
+  $('#overlay').innerHTML =
+    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="clos

@@ -209,14 +209,27 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
 
     // MARK: - 自定义备份位置（安全作用域书签）
 
-    /// 选备份保存位置（v1.0.23 与安卓一致）：导出「记工自动备份.json」
-    /// 到用户选的位置（我的 iPhone/iCloud 任意文件夹），书签存该文件，
-    /// 之后自动备份直接覆写、恢复直接读它。旧文件夹书签兼容保留。
+    /// 选备份文件夹（v1.0.25 主方案）：文件夹选择器返回安全作用域目录 URL，
+    /// 书签存目录，之后自动备份在该目录内覆写「记工自动备份.json」。
+    /// 目录授权递归覆盖目录内新建文件（苹果文档），原子写/协调写都稳定；
+    /// 这是修复「自定义位置失效」的关键：此前导出单文件只有文件本身的
+    /// 授权，原子写要在所在文件夹建临时文件，被系统拒绝。
+    private func pickBackupDir() {
+        pickingBackupFile = false
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = false
+        picker.directoryURL = nil // 不预设目录：我的 iPhone/iCloud 任意文件夹可进、可新建
+        present(picker, animated: true)
+    }
+
+    /// 备选：导出「记工自动备份.json」到用户选的位置，书签存该文件。
+    /// 写入时改直写（非原子），兼容已选文件位置的老用户，无需重选。
     private func pickBackupFile() {
         let existing = documentsDir.appendingPathComponent(backupName)
         let source: URL
         if FileManager.default.fileExists(atPath: existing.path) {
-            // 复制一份作导出源，避免移动走本机默认备份
             let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(backupName)
             try? FileManager.default.removeItem(at: tmp)
             if (try? FileManager.default.copyItem(at: existing, to: tmp)) != nil {
@@ -232,18 +245,7 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         picker.delegate = self
         picker.allowsMultipleSelection = false
         picker.shouldShowFileExtensions = true
-        picker.directoryURL = nil // 不预设目录：我的 iPhone/iCloud 任意文件夹可进、可新建
-        present(picker, animated: true)
-    }
-
-    private func pickBackupDir() {
-        // 文件夹选择：UTType.folder + asCopy:false 返回安全作用域 URL。
-        // 用户需先进入目标文件夹，再点右上角「打开」确认（点文件夹只是进入，
-        // 操作说明已写在 app 的备份文件夹弹窗里）。
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
-        picker.delegate = self
-        picker.allowsMultipleSelection = false
-        picker.shouldShowFileExtensions = false
+        picker.directoryURL = nil
         present(picker, animated: true)
     }
 
@@ -261,7 +263,7 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         let isFile = pickingBackupFile
         pickingBackupFile = false
         guard let url = urls.first else {
-            reportPickFailed("没选上备份位置，请选一个位置后点保存再试")
+            reportPickFailed("没选上备份位置，请进入目标文件夹后点右上角「打开」再试")
             return
         }
         guard url.startAccessingSecurityScopedResource() else {
@@ -269,9 +271,22 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
             return
         }
         defer { url.stopAccessingSecurityScopedResource() }
-        // v1.0.22 修复：安全作用域书签必须用 .minimalBookmark（苹果文档要求），
-        // 之前 options: [] 在 iCloud/文件提供方文件夹上会抛错且静默 return，
-        // 表现为「选了文件夹却没选中」。失败时明确回 JS 提示，不再静默。
+        // 选完先验可写，避免存下用不了的位置、之后才报失效：
+        // 文件夹要能列目录，文件要能打开写句柄（不截断、不改内容）。
+        if isFile {
+            guard let handle = try? FileHandle(forWritingTo: url) else {
+                reportPickFailed("这个文件位置写不进去，请改用「选择备份文件夹」选它所在的文件夹")
+                return
+            }
+            try? handle.close()
+        } else {
+            guard (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil else {
+                reportPickFailed("这个文件夹读不了，请换一个文件夹再试")
+                return
+            }
+        }
+        // 安全作用域书签：苹果目录授权文档要求 .minimalBookmark；
+        // 个别文件提供方不认时兜底普通书签。失败明确提示，不静默。
         let bookmark = (try? url.bookmarkData(options: .minimalBookmark,
                                               includingResourceValuesForKeys: nil,
                                               relativeTo: nil))
@@ -279,87 +294,119 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
                                       includingResourceValuesForKeys: nil,
                                       relativeTo: nil))
         guard let bookmark else {
-            reportPickFailed("这个位置保存授权失败，请选「我的 iPhone」或 iCloud 里的位置再试")
+            reportPickFailed("这个位置保存授权失败，请选「我的 iPhone」或 iCloud 里的文件夹再试")
             return
         }
         let b64 = bookmark.base64EncodedString()
-        let name = url.lastPathComponent.isEmpty ? (isFile ? backupName : "自定义文件夹") : url.lastPathComponent
+        let name = isFile ? displayPlace(url)
+            : (url.lastPathComponent.isEmpty ? "自定义文件夹" : url.lastPathComponent)
         let cb = isFile ? "__backupFilePicked" : "__backupDirPicked"
         let js = "window.\(cb) && window.\(cb)(\(jsString(b64)), \(jsString(name)))"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
-    private func resolveBookmark(_ b64: String) -> URL? {
+    /// 显示名带父文件夹，避免只显示文件名看不出存哪：
+    /// 如「记工备份 / 记工自动备份.json」（冲突生成的「… 2.json」也如实显示）。
+    private func displayPlace(_ url: URL) -> String {
+        let file = url.lastPathComponent.isEmpty ? backupName : url.lastPathComponent
+        let parent = url.deletingLastPathComponent().lastPathComponent
+        if parent.isEmpty || parent == "/" { return file }
+        return parent + " / " + file
+    }
+
+    /// 解析书签并在安全作用域内执行；书签 stale 时趁授权有效重建并回 JS
+    /// 更新存档，避免下次解析失效。kind: "file" / "dir"。
+    private func withBookmark<T>(_ b64: String, kind: String, _ body: (URL) -> T) -> T? {
         guard let data = Data(base64Encoded: b64) else { return nil }
         var stale = false
-        return try? URL(resolvingBookmarkData: data, options: [],
-                        relativeTo: nil, bookmarkDataIsStale: &stale)
+        guard let url = try? URL(resolvingBookmarkData: data, options: [],
+                                 relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        if stale, accessing,
+           let fresh = (try? url.bookmarkData(options: .minimalBookmark,
+                                              includingResourceValuesForKeys: nil,
+                                              relativeTo: nil))
+            ?? (try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)) {
+            let name = kind == "file" ? displayPlace(url) : url.lastPathComponent
+            let js = "window.__backupBookmarkRefreshed && window.__backupBookmarkRefreshed("
+                + "\(jsString(kind)), \(jsString(fresh.base64EncodedString())), \(jsString(name)))"
+            DispatchQueue.main.async { [weak self] in
+                self?.webView.evaluateJavaScript(js, completionHandler: nil)
+            }
+        }
+        return body(url)
     }
 
     private func autoBackupToCustomDir(bookmarkB64: String, name: String, text: String) {
         let fileName = name.isEmpty ? backupName : name
-        if let dir = resolveBookmark(bookmarkB64) {
-            let accessing = dir.startAccessingSecurityScopedResource()
-            defer { if accessing { dir.stopAccessingSecurityScopedResource() } }
+        let done = withBookmark(bookmarkB64, kind: "dir") { dir -> Bool in
             let url = dir.appendingPathComponent(fileName)
-            if coordinatedWrite(text: text, to: url) {
-                reportBackup(ok: true, place: dir.lastPathComponent, customFailed: false)
-                return
+            if coordinatedWrite(text: text, to: url, atomicFirst: true) {
+                reportBackup(ok: true, place: displayPlace(url), customFailed: false)
+                return true
             }
-        }
-        // 自定义文件夹失效：回退本机 Documents 并明确标记，不静默失败
+            return false
+        } ?? false
+        if done { return }
         let ok = writeDocumentsFile(name: fileName, text: text) != nil
         reportBackup(ok: ok, place: "本机 Documents", customFailed: true)
     }
 
     private func autoBackupToCustomFile(bookmarkB64: String, name: String, text: String) {
         let fileName = name.isEmpty ? backupName : name
-        if let url = resolveBookmark(bookmarkB64) {
-            let accessing = url.startAccessingSecurityScopedResource()
-            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            if coordinatedWrite(text: text, to: url) {
-                reportBackup(ok: true, place: url.lastPathComponent, customFailed: false)
-                return
+        let done = withBookmark(bookmarkB64, kind: "file") { url -> Bool in
+            // 单文件授权没有所在文件夹权限：直写覆写同一文件，不走原子写。
+            if coordinatedWrite(text: text, to: url, atomicFirst: false) {
+                reportBackup(ok: true, place: displayPlace(url), customFailed: false)
+                return true
             }
-        }
+            return false
+        } ?? false
+        if done { return }
         let ok = writeDocumentsFile(name: fileName, text: text) != nil
         reportBackup(ok: ok, place: "本机 Documents", customFailed: true)
     }
 
     private func readCustomFileBackup(bookmarkB64: String) -> String {
-        guard let url = resolveBookmark(bookmarkB64) else { return "" }
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        var result = ""
-        var coordError: NSError?
-        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
-            result = (try? String(contentsOf: readURL, encoding: .utf8)) ?? ""
-        }
-        return result
+        withBookmark(bookmarkB64, kind: "file") { coordinatedRead($0) } ?? ""
     }
 
     private func readCustomDirBackup(bookmarkB64: String) -> String {
-        guard let dir = resolveBookmark(bookmarkB64) else { return "" }
-        let accessing = dir.startAccessingSecurityScopedResource()
-        defer { if accessing { dir.stopAccessingSecurityScopedResource() } }
-        let url = dir.appendingPathComponent(backupName)
+        withBookmark(bookmarkB64, kind: "dir") {
+            coordinatedRead($0.appendingPathComponent(backupName))
+        } ?? ""
+    }
+
+    private func coordinatedRead(_ url: URL) -> String {
         var result = ""
         var coordError: NSError?
-        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [.withoutChanges],
+                                       error: &coordError) { readURL in
             result = (try? String(contentsOf: readURL, encoding: .utf8)) ?? ""
         }
         return result
     }
 
-    /// 经文件协调写入（iCloud/第三方文件提供方文件夹需要协调，否则易写失败）。
-    private func coordinatedWrite(text: String, to url: URL) -> Bool {
+    /// 经文件协调覆写并读回校验，写成什么样验什么样，不假报成功。
+    /// atomicFirst=true（文件夹授权）：先原子写，失败再直写；
+    /// false（单文件授权）：只直写——原子写需在所在文件夹建临时文件，
+    /// 单文件授权不含文件夹权限，必被系统拒绝（v1.0.24 失效根因）。
+    private func coordinatedWrite(text: String, to url: URL, atomicFirst: Bool) -> Bool {
+        let data = Data(text.utf8)
         var ok = false
         var coordError: NSError?
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing,
                                        error: &coordError) { writeURL in
-            ok = (try? text.write(to: writeURL, atomically: true, encoding: .utf8)) != nil
+            if atomicFirst {
+                ok = (try? data.write(to: writeURL, options: [.atomic])) != nil
+                    || (try? data.write(to: writeURL, options: [])) != nil
+            } else {
+                ok = (try? data.write(to: writeURL, options: [])) != nil
+            }
         }
-        return ok
+        guard ok, coordError == nil else { return false }
+        return coordinatedRead(url) == text
     }
 
     // MARK: - 更新日志（与 www 版本同步维护）

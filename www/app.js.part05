@@ -1,15 +1,4 @@
-function openFlow(title, filterFn, isRestore) {
-  if (isRestore) currentScreen = { type: 'flow', title: title, filterFn: filterFn };
-  else pushScreen({ type: 'flow', title: title, filterFn: filterFn });
-  var list = state.records.filter(filterFn).slice()
-    .sort(function (a, b) { return b.date.localeCompare(a.date) || b.createdAt - a.createdAt; });
-  var html = '', lastDate = '';
-  list.forEach(function (r) {
-    if (r.date !== lastDate) { lastDate = r.date; html += '<div class="flow-date">' + r.date + (r.date === todayStr() ? ' · 今天' : '') + '</div>'; }
-    html += flowItemHtml(r);
-  });
-  $('#overlay').innerHTML =
-    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="close-overlay">‹</button>'
+e-overlay">‹</button>'
     + '<div class="title" style="flex:1;text-align:center;font-size:19px;font-weight:700">' + esc(title) + '</div>'
     + '<div style="width:40px"></div></div></div>'
     + '<div class="ov-body">' + (html || '<div class="empty">暂无记录<br>点底部 + 记一笔</div>')
@@ -599,25 +588,36 @@ document.addEventListener('click', function (ev) {
       var isIos = !!(window.AndroidBridge && AndroidBridge.isIOS)
         || /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
       var guide = isIos
-        ? '点「选择保存位置」后，在系统文件界面进入任意文件夹（我的 iPhone、iCloud 各目录都可以，也可新建文件夹），点「移动到此处」确认，备份文件「记工自动备份.json」就存那里，之后自动更新。'
+        ? '点「选择备份文件夹」后，在系统文件界面进入任意文件夹（我的 iPhone、iCloud 各目录都可以，也可新建文件夹），再点右上角「打开」确认选定这个文件夹，备份文件「记工自动备份.json」就存那里，之后自动更新。注意：点文件夹只是进入，要点「打开」才算选定。'
         : '备份可以存到手机任意位置：点「选择任意文件夹」在 app 里浏览全部文件夹（下载、Documents、微信目录等），进入或新建任意文件夹后点「备份到此文件夹」即可，之后自动更新那里的「记工自动备份.json」。第一次需打开一次「所有文件访问」权限。';
       openSheet(sheetHead('备份位置') + '<div class="sh-body">'
         + '<div class="gray" style="font-size:13.5px;line-height:1.6;margin:2px 0 10px">' + guide + '</div>'
-        + '<button class="menu-item" data-act="' + (isIos ? 'backup-dir-pick' : 'backup-browse') + '"><span>' + (isIos ? '选择保存位置…' : '选择任意文件夹…') + '</span>'
+        + '<button class="menu-item" data-act="' + (isIos ? 'backup-dir-pick' : 'backup-browse') + '"><span>' + (isIos ? '选择备份文件夹…' : '选择任意文件夹…') + '</span>'
         + (hasCustomBackup() ? '<span class="tick">✓</span>' : '') + '</button>'
-        + (isIos ? '' : '<button class="menu-item" data-act="backup-dir-pick"><span>用系统选择器选保存位置…</span></button>')
-        + '<button class="menu-item" data-act="backup-dir-default"><span>使用默认下载文件夹</span>'
+        + (isIos
+          ? '<button class="menu-item" data-act="backup-file-pick"><span>用导出方式选保存位置…</span></button>'
+          : '<button class="menu-item" data-act="backup-dir-pick"><span>用系统选择器选保存位置…</span></button>')
+        + '<button class="menu-item" data-act="backup-dir-default"><span>' + (isIos ? '使用默认本机 Documents' : '使用默认下载文件夹') + '</span>'
         + (!hasCustomBackup() ? '<span class="tick">✓</span>' : '') + '</button>'
         + '</div>');
       break;
     }
     case 'backup-dir-pick': {
+      /* iOS 主方案选备份文件夹（目录授权稳定覆写）；安卓系统选择器备选选文件 */
       var isIos2 = !!(window.AndroidBridge && AndroidBridge.isIOS)
         || /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
-      if (window.AndroidBridge && AndroidBridge.pickBackupFile) {
+      if (isIos2 && window.AndroidBridge && AndroidBridge.pickBackupDir) {
+        try { AndroidBridge.pickBackupDir(); } catch (e) { toast('打开文件夹选择器失败'); }
+      } else if (window.AndroidBridge && AndroidBridge.pickBackupFile) {
         try { AndroidBridge.pickBackupFile(); } catch (e) { toast('打开保存位置选择失败'); }
       } else if (window.AndroidBridge && AndroidBridge.pickBackupDir) {
         try { AndroidBridge.pickBackupDir(); } catch (e) { toast('打开文件夹选择器失败'); }
+      } else toast('在 app 里打开才能选择备份位置');
+      break;
+    }
+    case 'backup-file-pick': {
+      if (window.AndroidBridge && AndroidBridge.pickBackupFile) {
+        try { AndroidBridge.pickBackupFile(); } catch (e) { toast('打开保存位置选择失败'); }
       } else toast('在 app 里打开才能选择备份位置');
       break;
     }
@@ -670,7 +670,7 @@ document.addEventListener('click', function (ev) {
       break;
     case 'show-changelog':
       if (window.AndroidBridge && AndroidBridge.showChangelog) AndroidBridge.showChangelog();
-      else toast('v1.0.24 备份位置可任意选择：内置文件夹浏览器选任意目录');
+      else toast('v1.0.25 修复 iPhone 自定义备份位置失效：改选备份文件夹稳定覆写');
       break;
     case 'clear-data':
       confirmSheet('清空全部数据', '将删除全部项目和记工记录，不能恢复。建议先导出备份。确定清空？', '确定清空', function () {
