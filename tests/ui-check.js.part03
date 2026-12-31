@@ -1,3 +1,9 @@
+  await page.waitForTimeout(500);
+  ok((await text('#page')).includes('旧文件夹恢复'), '从旧文件夹恢复成功');
+  /* 恢复默认下载文件夹 */
+  await page.click('[data-act="backup-dir-open"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="backup-dir-default"]');
   await page.waitForTimeout(400);
   const defState = await page.evaluate(() => {
     const s = JSON.parse(localStorage.getItem('jigong_v1'));
@@ -36,9 +42,9 @@
   await page.click('[data-act="backup-dir-open"]');
   await page.waitForTimeout(300);
   const iosSheet = await text('#sheet');
-  ok(iosSheet.includes('选择备份文件夹') && iosSheet.includes('右上角「打开」')
-    && iosSheet.includes('用导出方式选保存位置'),
-    'iOS备份位置sheet主选文件夹并写明点打开确认');
+  ok(iosSheet.includes('选择保存位置') && iosSheet.includes('右上角「存储」')
+    && iosSheet.includes('选择备份文件夹（备选）'),
+    'iOS备份位置sheet主选保存位置并写明点存储确认');
   await shot('55-ios-backup-guide');
   await page.click('[data-act="backup-dir-pick"]');
   await page.waitForTimeout(2600); /* 选完 save 防抖自动备份写所选文件夹 */
@@ -700,7 +706,7 @@
   await page.click('[data-act="backup-dir-open"]');
   await page.waitForTimeout(350);
   const failSheet = await text('#sheet');
-  ok(failSheet.includes('重新选择备份文件夹') && failSheet.includes('全能签重签覆盖')
+  ok(failSheet.includes('重新选择保存位置') && failSheet.includes('全能签重签覆盖')
     && failSheet.includes('试写校验'),
     'iOS失效sheet有一键重选+重签说明+试写校验文案');
   await shot('56-ios-backup-fail-reason');

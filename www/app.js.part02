@@ -1,3 +1,48 @@
+  try { info = JSON.parse(AndroidBridge.listStorageDir(path || '')); } catch (e) {}
+  if (!info) { toast('打开文件夹失败，请重试'); return; }
+  browsePath = info.path || '/storage/emulated/0';
+  var html = sheetHead('选择备份文件夹')
+    + '<div class="sh-body">'
+    + '<div class="gray" style="font-size:13.5px;line-height:1.6;margin:2px 0 8px">当前：' + esc(browsePath)
+    + '<br>进入任意文件夹（下载、Documents、微信目录等都可以），也可新建文件夹，选好后点下方「备份到此文件夹」，备份文件「记工自动备份.json」就存这里，之后自动更新。</div>';
+  if (info.needPermission) {
+    html += '<div style="font-size:15px;line-height:1.7;color:#444;padding:6px 2px">第一次选任意位置需要打开「所有文件访问」权限：点下面按钮到系统设置里打开开关，再返回 app 点「选择任意文件夹」即可。只用于把备份写到你选的位置。</div>'
+      + '<button class="menu-item" data-act="backup-grant"><span class="blue">去打开所有文件访问权限…</span></button>';
+  } else {
+    if (info.parent) html += '<button class="menu-item" data-act="backup-browse-dir" data-v="' + esc(info.parent) + '"><span>⬆ 上一级</span></button>';
+    html += (info.dirs || []).map(function (d) {
+      return '<button class="menu-item" data-act="backup-browse-dir" data-v="' + esc(d.path) + '"><span>📁 ' + esc(d.name) + '</span><span class="chev">›</span></button>';
+    }).join('');
+    if (!(info.dirs || []).length) html += '<div class="gray" style="padding:10px 2px">这个文件夹里没有子文件夹，可直接备份到这里，或新建一个。</div>';
+    html += '<button class="menu-item" data-act="backup-mkdir"><span class="blue">＋ 新建文件夹</span></button>';
+  }
+  html += '</div>';
+  if (!info.needPermission) {
+    html += '<div class="sh-foot"><button class="btn-primary" data-act="backup-use-dir">备份到此文件夹</button></div>';
+  }
+  openSheet(html);
+}
+window.__backupPathPicked = function (path) {
+  if (!path) return;
+  state.backupDirPath = String(path);
+  state.backupFileUri = ''; state.backupFileName = '';
+  state.backupDirUri = ''; state.backupDirName = '';
+  var meta = loadMeta(); meta.lastAutoBackupDirFailed = false; meta.lastAutoBackupFailReason = '';
+  try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
+  save(); closeSheet(); render();
+  toast('备份位置已设为「' + state.backupDirPath + '」');
+};
+function autoBackupStatusText() {
+  var meta = loadMeta();
+  if (!meta.lastAutoBackupAt) return '尚未备份 · 点按立即备份';
+  var d = new Date(meta.lastAutoBackupAt);
+  var t = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  var place = meta.lastAutoBackupPlace || backupDirLabel();
+  return (meta.lastAutoBackupOk ? '上次备份 ' : '上次备份失败 ') + t + ' · ' + place
+    + (meta.lastAutoBackupDirFailed ? '（' + backupFailHint(meta.lastAutoBackupFailReason) + '）' : '');
+}
+function save() {
+  var text = JSON.stringify(state);
   try {
     /* 双份冗余：先写备份键再写主键，任一写坏/中断另一份仍完整 */
     localStorage.setItem(LS_BAK_KEY, text);
@@ -702,123 +747,3 @@ function initTabbarDrag() {
     var drag = lensDrag; lensDrag = null;
     if (!drag.moved) return; /* 点按：交给 click 切换，全程无透镜 */
     suppressTabClickUntil = Date.now() + 500;
-    var targetTab = TAB_ORDER[drag.idx];
-    var landIdx = (cancelled || !targetTab) ? TAB_ORDER.indexOf(ui.tab) : drag.idx;
-    /* 高亮胶囊先瞬移到落点（禁过渡），透镜收缩落位时淡入接替 */
-    var glider = $('#tabbar .tab-glider');
-    if (glider) {
-      glider.style.transition = 'none';
-      glider.style.transform = 'translateX(' + (landIdx * 100) + '%)';
-      void glider.offsetWidth;
-      glider.style.transition = '';
-    }
-    lensRelease(landIdx);
-    /* 松手立即切页（无重影窗口）；render 只换页面内容、原地更新底栏选中态 */
-    if (!cancelled && targetTab && targetTab !== ui.tab) goTab(targetTab);
-    else renderTabbar(); /* 拖回原位/取消：高亮胶囊回原 tab */
-  }
-  bar.addEventListener('pointerup', function (ev) { endDrag(ev, false); });
-  bar.addEventListener('pointercancel', function (ev) { endDrag(ev, true); });
-  bar.addEventListener('contextmenu', function (ev) {
-    if (ev.target.closest && ev.target.closest('.tab-pill')) ev.preventDefault();
-  });
-}
-
-/* ---------- 日历页 ---------- */
-function viewCalendar() {
-  var y = ui.calY, m = ui.calM, today = new Date();
-  var range = monthRange(y, m);
-  var cp = calProject();
-  var sum = summarize(state.records, state.projects, { range: range, projectId: cp ? cp.id : null });
-  var gong = round2(sum.dian.gong + sum.bao.gong), ot = round2(sum.dian.ot + sum.bao.ot);
-  var hasRec = sum.wage > 0 || sum.liang.count > 0 || gong > 0;
-  /* 每日标记：工钱（蓝）/ 休息红「休」/ 加班时长（橙，隐藏金额时仍显示）。
-     两行标记槽位始终预留，格高统一、切月不跳动。 */
-  var marks = calDayMarks(state.records, range, cp ? cp.id : null);
-  hasRec = hasRec || Object.keys(marks).some(function (k) { return marks[k].rest; });
-  var first = new Date(y, m - 1, 1);
-  var lead = (first.getDay() + 6) % 7; /* 周一开头 */
-  var days = new Date(y, m, 0).getDate();
-  var cells = '';
-  for (var i = 0; i < lead; i++) cells += '<div></div>';
-  for (var d = 1; d <= days; d++) {
-    var dt = new Date(y, m - 1, d), ds = dateStr(dt), isToday = ds === todayStr();
-    var mk = marks[ds] || { amt: 0, rest: false, ot: 0, jie: false };
-    var line1 = mk.amt ? '<span class="mark">¥' + money(mk.amt) + '</span>'
-      : mk.rest ? '<span class="mark rest">休</span>' : '<span class="mark"></span>';
-    var line2;
-    if (mk.ot > 0 && mk.amt && mk.rest)
-      line2 = '<span class="mark ot combo"><span class="rest-word">休</span>' + otLabel(mk.ot) + '</span>';
-    else if (mk.ot > 0)
-      line2 = '<span class="mark ot' + (String(mk.ot).indexOf('.') >= 0 ? ' small' : '') + '">' + otLabel(mk.ot) + '</span>';
-    else if (mk.amt && mk.rest) line2 = '<span class="mark rest">休</span>';
-    else line2 = '<span class="mark ot"></span>';
-    cells += '<button class="cal-day' + (isToday ? ' today' : '') + '" data-act="cal-day" data-date="' + ds + '">'
-      + (mk.jie ? '<span class="jie-dot" title="借支"></span>' : '')
-      + '<span class="d">' + (isToday ? '今' : d) + '</span>'
-      + '<span class="lunar">' + lunarText(dt) + '</span>'
-      + line1 + line2
-      + '</button>';
-  }
-  var isCurMonth = (y === today.getFullYear() && m === today.getMonth() + 1);
-  return ''
-  + '<div class="topbar"><div class="side" style="min-width:44px"></div>'
-  +   '<div class="cal-head" style="flex:1">'
-  +     '<button class="nav-m" data-act="cal-prev">上个月</button>'
-  +     '<button class="ym" data-act="cal-ym">' + y + '年' + m + '月<span class="caret">⌄</span></button>'
-  +     '<button class="nav-m" data-act="cal-next"' + (isCurMonth ? ' disabled' : '') + '>下个月</button>'
-  +   '</div>'
-  +   '<div class="side right" style="min-width:52px"><button class="share-btn" data-act="share-month"><span class="ic">⇪</span>分享</button></div>'
-  + '</div>'
-  + '<div class="cal-tip"><span>' + (cp ? '「' + esc(cp.name) + '」' : '')
-  +   (hasRec ? '本月已记工，点击日期查看或补记' : '本月还未记工，点击下方日历开始记录吧～') + '</span>'
-  +   '<button class="set-pill" data-act="goto-projects">⚙ 设置</button></div>'
-  + '<div class="cal-proj-row"><button class="cal-proj-btn" data-act="cal-proj">'
-  +   '<span class="lab">查看项目</span><span class="nm">' + (cp ? esc(cp.name) : '全部项目') + '</span>'
-  +   '<span class="switch">切换 ▾</span></button></div>'
-  + '<div style="background:#fff;padding-bottom:6px"><div class="blue-card">'
-  +   '<div><div class="lab">本月工钱 (元) <button class="eye-btn" style="color:#fff" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div>'
-  +   '<div class="amt">' + money(sum.wage) + '</div></div>'
-  +   '<div class="side">上班 <b>' + fmtNum(gong) + '</b> 个工<br>加班 <b>' + fmtNum(ot) + '</b> 小时<br>工量 <b>' + sum.liang.count + '</b> 笔</div>'
-  + '</div></div>'
-  + '<div class="cal-grid"><div class="cal-week"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div>'
-  + '<div class="cal-days">' + cells + '</div></div>';
-}
-
-/* ---------- 统计页 ---------- */
-function statsRangeLabel() {
-  var r = presetRange(ui.statsPreset, new Date());
-  if (!r) return '全部时间';
-  function f(s) { return s.slice(2, 4) + '.' + s.slice(5, 7) + '.' + s.slice(8, 10); }
-  return f(r[0]) + ' 至 ' + f(r[1]);
-}
-function currentStats() {
-  return summarize(state.records, state.projects, {
-    range: presetRange(ui.statsPreset, new Date()),
-    kind: ui.statsKind || null, projectType: ui.statsProjType || null,
-    projectId: (ui.statsProjId && projById(ui.statsProjId)) ? ui.statsProjId : null,
-    worker: ui.statsWorker || null
-  });
-}
-function viewStats() {
-  var s = currentStats();
-  var kindLab = ui.statsKind ? KIND_LABEL[ui.statsKind] : '记工类型';
-  var statsProj = ui.statsProjId ? projById(ui.statsProjId) : null;
-  var projLab = statsProj ? statsProj.name
-    : ui.statsProjType === 'personal' ? '个人记工' : ui.statsProjType === 'team' ? '班组记工' : '项目类型';
-  var head = '<div class="topbar"><div class="side"></div>'
-    + '<div class="title">统计 <button class="eye-btn" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div>'
-    + '<div class="side right"><button class="share-btn" data-act="share-stats"><span class="ic">⇪</span>分享</button></div></div>'
-    + '<div class="chips">'
-    +   '<button class="chip" data-act="stats-range">' + statsRangeLabel() + ' ▾</button>'
-    +   '<button class="chip" data-act="stats-kind">' + kindLab + ' ▾</button>'
-    +   '<button class="chip" data-act="stats-projtype">' + projLab + ' ▾</button>'
-    +   '<button class="chip" data-act="stats-worker">' + (ui.statsWorker ? esc(ui.statsWorker) : '全部工人') + ' ▾</button>'
-    + '</div>'
-    + '<div class="tabs dark">'
-    +   '<button data-act="stats-view" data-v="total" class="' + (ui.statsView === 'total' ? 'on' : '') + '">总计</button>'
-    +   '<button data-act="stats-view" data-v="project" class="' + (ui.statsView === 'project' ? 'on' : '') + '">按项目</button>'
-    + '</div>';
-  if (ui.statsView === 'project') {
-    var cardList = state.projects.filter(function (p) {
-      return (!statsProj || p.id === statsProj.id) && (!ui.statsProjType || p.type === ui.statsProjType);

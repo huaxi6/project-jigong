@@ -268,7 +268,8 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
     /// 强引用 picker 并从最顶层 VC 呈现，确保点「打开」后 delegate 必回调。
     private func presentPicker(_ picker: UIDocumentPickerViewController) {
         activePicker = picker
-        picker.modalPresentationStyle = .formSheet
+        // 不改 modalPresentationStyle：UIDocumentPicker 必须用系统默认呈现，
+        // 改 formSheet 在真机上会让右上角「打开」点了没反应、delegate 不回调。
         var top: UIViewController = self
         while let presented = top.presentedViewController { top = presented }
         top.present(picker, animated: true)
@@ -298,6 +299,10 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        // 回调入口立刻弹窗证明已收到选择（延迟等 picker 收起），校验在后台继续。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.showPickAlert(title: "已收到选择", message: "正在试写校验备份位置，稍等几秒…")
+        }
         let isFile = pickingBackupFile
         pickingBackupFile = false
         activePicker = nil

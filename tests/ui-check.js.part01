@@ -715,3 +715,12 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   ok(/^测试-\d{4}年\d{1,2}月\.pdf$/.test(pageImgs.hiddenFilename) && !/显示|隐藏|工资|工地记工|项目记工/.test(pageImgs.hiddenFilename), '隐藏版文件名只含项目月份无后缀: ' + pageImgs.hiddenFilename);
   eq(pageImgs.hiddenFilename, pageImgs.filename, '显示/隐藏两版文件名相同（均无后缀）');
   ok(!pageImgs.hiddenNotes.includes('¥') && !/\d+(\.\d+)?\s*元/.test(pageImgs.hiddenNotes), '隐藏版备注无金额');
+  ok(pageImgs.hiddenNotes.includes('工量 砌砖 10㎡'), '隐藏版备注保留工量数量');
+  ok(!pageImgs.hiddenNotes.includes('借支') && !pageImgs.allNotes.includes('借支'), '显示/隐藏版PDF备注均无借支字样');
+  ok(pageImgs.restRow.rest && !pageImgs.restRow.hasWork, 'PDF休息日行rest无上班（上班列显示休）');
+  ok(!pageImgs.allNotes.includes('天气不好') && !pageImgs.hiddenNotes.includes('天气不好'), 'PDF显示/隐藏版均不写休息原因');
+  ok(pageImgs.hiddenRestRow.rest, '隐藏版PDF休息日同样休');
+  pageImgs.imgs.forEach((url, i) => {
+    fs.writeFileSync(path.join(DIR, 'screenshot-2' + (2 + i) + '-pdf-show-page' + (i + 1) + '.png'),
+      Buffer.from(url.split(',')[1], 'base64'));
+  });

@@ -1,3 +1,53 @@
+  var names = rosterNames(), now = new Date();
+  var range = monthRange(batchPdf.y, batchPdf.m);
+  var monthOpts = '';
+  for (var i = 0; i < 24; i++) {
+    var d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    var val = d.getFullYear() + '-' + (d.getMonth() + 1);
+    monthOpts += '<option value="' + val + '"'
+      + (d.getFullYear() === batchPdf.y && d.getMonth() + 1 === batchPdf.m ? ' selected' : '')
+      + '>' + d.getFullYear() + '年' + (d.getMonth() + 1) + '月</option>';
+  }
+  function wopt(v, label, sub, on) {
+    return '<button class="opt-btn' + (on ? ' on' : '') + '" data-act="bpdf-wage" data-v="' + v
+      + '" style="min-height:56px">' + label
+      + '<span style="display:block;font-size:12.5px;font-weight:400;opacity:.75;margin-top:3px">'
+      + sub + '</span></button>';
+  }
+  openSheet(sheetHead('批量生成 PDF')
+    + '<div class="sh-body">'
+    + '<div class="sheet-lab">项目</div>'
+    + '<select id="bpdf-project" class="sheet-input">'
+    +   sortedProjects(state.projects).map(function (p) {
+          return '<option value="' + p.id + '"' + (p.id === batchPdf.projectId ? ' selected' : '') + '>'
+            + esc(p.name) + (p.type === 'team' ? '（班组）' : '') + '</option>';
+        }).join('')
+    + '</select>'
+    + '<div class="sheet-lab">月份</div>'
+    + '<select id="bpdf-month" class="sheet-input">' + monthOpts + '</select>'
+    + '<div class="sheet-lab" style="display:flex;justify-content:space-between;align-items:center">'
+    +   '<span id="bpdf-sel-count">选择工人（已选 ' + batchPdf.selected.length + '/' + names.length + '）</span>'
+    +   '<span><button class="link-btn" data-act="bpdf-all" style="font-size:14.5px">全选</button>'
+    +   '<button class="link-btn" data-act="bpdf-invert" style="font-size:14.5px">反选</button></span></div>'
+    + searchBoxHtml('bpdf-search', batchPdf.q)
+    + '<div id="bpdf-worker-list">' + batchPdfWorkerListHtml() + '</div>'
+    + '<div class="sheet-lab">工资显示</div><div class="opt-grid" style="grid-template-columns:repeat(2,1fr)">'
+    +   wopt('show', '显示工资', '含当日工资与合计', batchPdf.showWage)
+    +   wopt('hide', '隐藏工资', '不含任何金额', !batchPdf.showWage)
+    + '</div>'
+    + '<div class="gray" style="font-size:13.5px;margin:14px 2px 2px">每位工人一份独立 PDF，保存到下载文件夹并弹出分享；当月没记工的也会生成</div>'
+    + '</div>'
+    + '<div class="sh-foot"><button class="btn-primary" data-act="bpdf-generate"'
+    + (batchPdf.selected.length ? '' : ' disabled') + '>'
+    + (batchPdf.selected.length ? '生成 ' + batchPdf.selected.length + ' 份 PDF' : '先选工人')
+    + '</button></div>');
+}
+function generateBatchPdfs() {
+  collectBatchPdf();
+  if (batchPdfGenerating) return;
+  var list = batchPdf.selected.slice();
+  if (!list.length) { toast('先选工人'); return; }
+  var proj = projById(batchPdf.projectId);
   if (!proj) { toast('请选择项目'); return; }
   var showWage = batchPdf.showWage, y = batchPdf.y, m = batchPdf.m, pid = batchPdf.projectId;
   state.lastPdfShowWage = showWage;
@@ -673,3 +723,27 @@ function openFlow(title, filterFn, isRestore) {
     + '<div class="title" style="flex:1;text-align:center;font-size:19px;font-weight:700">' + esc(title) + '</div>'
     + '<div style="width:40px"></div></div></div>'
     + '<div class="ov-body">' + (html || '<div class="empty">暂无记录<br>点底部 + 记一笔</div>')
+    + '<div class="gray" style="text-align:center;font-size:13px;padding:14px">点任意一条可修改或删除</div></div>';
+  $('#overlay').classList.add('show');
+  ui.overlay = 'flow';
+}
+function tableDetail(r) {
+  var parts = [];
+  if (r.worker) parts.push(r.worker);
+  if (r.kind === 'dian' || r.kind === 'bao')
+    parts.push('上班' + fmtNum(r.workGong) + '个工' + (r.otHours ? ' · 加班' + fmtNum(r.otHours) + '小时' : ''));
+  else if (r.kind === 'rest') parts.push('休息' + (r.restType ? ' · ' + r.restType : ''));
+  else if (r.kind === 'liang')
+    parts.push((r.name || '工量') + ' ' + fmtNum(r.qty) + (r.unit || '') + '×' + fmtNum(r.unitPrice) + '元');
+  else parts.push(r.category || '—');
+  if (r.note) parts.push(r.note);
+  if (r.photo) parts.push('📷');
+  return parts.join(' · ');
+}
+function openProjectTable(pid, kind, isRestore) {
+  var p = projById(pid); if (!p) return;
+  kind = kind || '';
+  if (isRestore) currentScreen = { type: 'table', pid: pid, kind: kind };
+  else pushScreen({ type: 'table', pid: pid, kind: kind });
+  var sum = summarize(state.records, state.projects, { projectId: pid });
+  var list = state.records.filter(function (r) {
