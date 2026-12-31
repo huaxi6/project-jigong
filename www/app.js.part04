@@ -1,116 +1,4 @@
-  var names = rosterNames(), now = new Date();
-  var range = monthRange(batchPdf.y, batchPdf.m);
-  var monthOpts = '';
-  for (var i = 0; i < 24; i++) {
-    var d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    var val = d.getFullYear() + '-' + (d.getMonth() + 1);
-    monthOpts += '<option value="' + val + '"'
-      + (d.getFullYear() === batchPdf.y && d.getMonth() + 1 === batchPdf.m ? ' selected' : '')
-      + '>' + d.getFullYear() + '年' + (d.getMonth() + 1) + '月</option>';
-  }
-  function wopt(v, label, sub, on) {
-    return '<button class="opt-btn' + (on ? ' on' : '') + '" data-act="bpdf-wage" data-v="' + v
-      + '" style="min-height:56px">' + label
-      + '<span style="display:block;font-size:12.5px;font-weight:400;opacity:.75;margin-top:3px">'
-      + sub + '</span></button>';
-  }
-  openSheet(sheetHead('批量生成 PDF')
-    + '<div class="sh-body">'
-    + '<div class="sheet-lab">项目</div>'
-    + '<select id="bpdf-project" class="sheet-input">'
-    +   sortedProjects(state.projects).map(function (p) {
-          return '<option value="' + p.id + '"' + (p.id === batchPdf.projectId ? ' selected' : '') + '>'
-            + esc(p.name) + (p.type === 'team' ? '（班组）' : '') + '</option>';
-        }).join('')
-    + '</select>'
-    + '<div class="sheet-lab">月份</div>'
-    + '<select id="bpdf-month" class="sheet-input">' + monthOpts + '</select>'
-    + '<div class="sheet-lab" style="display:flex;justify-content:space-between;align-items:center">'
-    +   '<span id="bpdf-sel-count">选择工人（已选 ' + batchPdf.selected.length + '/' + names.length + '）</span>'
-    +   '<span><button class="link-btn" data-act="bpdf-all" style="font-size:14.5px">全选</button>'
-    +   '<button class="link-btn" data-act="bpdf-invert" style="font-size:14.5px">反选</button></span></div>'
-    + searchBoxHtml('bpdf-search', batchPdf.q)
-    + '<div id="bpdf-worker-list">' + batchPdfWorkerListHtml() + '</div>'
-    + '<div class="sheet-lab">工资显示</div><div class="opt-grid" style="grid-template-columns:repeat(2,1fr)">'
-    +   wopt('show', '显示工资', '含当日工资与合计', batchPdf.showWage)
-    +   wopt('hide', '隐藏工资', '不含任何金额', !batchPdf.showWage)
-    + '</div>'
-    + '<div class="gray" style="font-size:13.5px;margin:14px 2px 2px">每位工人一份独立 PDF，保存到下载文件夹并弹出分享；当月没记工的也会生成</div>'
-    + '</div>'
-    + '<div class="sh-foot"><button class="btn-primary" data-act="bpdf-generate"'
-    + (batchPdf.selected.length ? '' : ' disabled') + '>'
-    + (batchPdf.selected.length ? '生成 ' + batchPdf.selected.length + ' 份 PDF' : '先选工人')
-    + '</button></div>');
-}
-function generateBatchPdfs() {
-  collectBatchPdf();
-  if (batchPdfGenerating) return;
-  var list = batchPdf.selected.slice();
-  if (!list.length) { toast('先选工人'); return; }
-  var proj = projById(batchPdf.projectId);
-  if (!proj) { toast('请选择项目'); return; }
-  var showWage = batchPdf.showWage, y = batchPdf.y, m = batchPdf.m, pid = batchPdf.projectId;
-  state.lastPdfShowWage = showWage;
-  state.lastBatchProjectId = pid;
-  save();
-  batchPdfGenerating = true;
-  closeSheet();
-  var files = [], failures = [];
-  function step(i) {
-    if (i >= list.length) { finish(); return; }
-    toast('正在生成 ' + (i + 1) + '/' + list.length + '：' + list[i]);
-    setTimeout(function () {
-      try {
-        var report = buildWorkerReportFor(showWage, pid, list[i], y, m);
-        files.push({ name: report.filename, base64: bytesToBase64(generatePdfBytes(report)) });
-      } catch (e) { failures.push(list[i]); }
-      step(i + 1);
-    }, 30);
-  }
-  function finish() {
-    batchPdfGenerating = false;
-    if (files.length) {
-      try {
-        if (files.length === 1 && window.AndroidBridge && AndroidBridge.sharePdf) {
-          AndroidBridge.sharePdf(files[0].name, files[0].base64);
-        } else if (window.AndroidBridge && AndroidBridge.sharePdfs) {
-          AndroidBridge.sharePdfs(JSON.stringify(files));
-        } else if (window.AndroidBridge && AndroidBridge.sharePdf) {
-          files.forEach(function (f) { AndroidBridge.sharePdf(f.name, f.base64); });
-        } else {
-          files.forEach(function (f, idx) {
-            setTimeout(function () {
-              var bin = atob(f.base64), bytes = new Uint8Array(bin.length);
-              for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-              var a = document.createElement('a');
-              a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-              a.download = f.name; a.click();
-              setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
-            }, idx * 350);
-          });
-        }
-      } catch (e) { failures.push('分享'); }
-    }
-    toast(files.length
-      ? '已生成 ' + files.length + ' 份 PDF' + (failures.length ? '，失败：' + failures.join('、') : '')
-      : 'PDF 生成失败：' + failures.join('、'));
-  }
-  step(0);
-}
-
-/* ---------- 我的页 ---------- */
-function viewMine() {
-  var name = state.nickname || '工友';
-  var ver = (window.AndroidBridge && AndroidBridge.getVersion) ? AndroidBridge.getVersion() : APP_VERSION;
-  var th = currentTheme();
-  return '<div class="mine-head"><div class="avatar">' + esc(name.slice(0, 1)) + '</div>'
-    + '<div><div class="mine-name">' + esc(name) + '</div>'
-    + '<div class="mine-sub">' + (state.role === 'leader' ? '班组长' : '工人') + ' · 本地记工，数据保存在本机</div></div></div>'
-    + '<div class="wrap">'
-    + '<div class="card" style="padding:4px 16px">'
-    +   '<button class="rowline" data-act="edit-nickname"><span>昵称</span><span class="gray">' + esc(name) + ' <span class="chev">›</span></span></button>'
-    +   '<button class="rowline" data-act="toggle-role"><span>身份</span><span class="gray">' + (state.role === 'leader' ? '班组长' : '工人') + '（点击切换） <span class="chev">›</span></span></button>'
-    +   '<button class="rowline" data-act="theme-open"><span>主题设置</span><span class="gray"><span class="theme-dot" style="background:' + th.primary + '"></span>' + esc(th.name) + ' <span class="chev">›</span></span></button>'
+ + esc(th.name) + ' <span class="chev">›</span></span></button>'
     +   '<button class="rowline" data-act="export-data"><span>导出备份</span><span class="chev">›</span></button>'
     +   '<button class="rowline" data-act="import-data"><span>导入备份</span><span class="chev">›</span></button>'
     +   '<button class="rowline" data-act="auto-backup-now"><span>自动备份<div class="sub">' + esc(autoBackupStatusText()) + '</div></span><span class="chev">›</span></button>'
@@ -747,3 +635,32 @@ function openProjectTable(pid, kind, isRestore) {
   else pushScreen({ type: 'table', pid: pid, kind: kind });
   var sum = summarize(state.records, state.projects, { projectId: pid });
   var list = state.records.filter(function (r) {
+      return r.projectId === pid && (!kind || r.kind === kind);
+    }).slice().sort(function (a, b) { return b.date.localeCompare(a.date) || b.createdAt - a.createdAt; });
+  var chips = [['', '全部']].concat(Object.keys(KIND_LABEL).map(function (k) { return [k, KIND_LABEL[k]]; }))
+    .map(function (c) {
+      return '<button class="chip' + (kind === c[0] ? ' on' : '') + '" data-act="table-kind" data-v="' + c[0]
+        + '" data-pid="' + pid + '">' + c[1] + '</button>';
+    }).join('');
+  var rows = list.map(function (r) {
+    var green = r.kind === 'jie' || r.kind === 'jiesuan';
+    return '<button class="tbl-row" data-act="flow-edit" data-id="' + r.id + '">'
+      + '<span class="dt">' + r.date + '</span>'
+      + '<span class="tag' + (green ? ' jie' : r.kind === 'rest' ? ' rest' : '') + '">' + KIND_LABEL[r.kind] + '</span>'
+      + '<span class="detail">' + esc(tableDetail(r)) + '</span>'
+      + '<span class="amt ' + (green ? 'green' : 'blue') + '">' + (r.kind === 'rest' ? '—' : '¥' + money(r.amount)) + '</span></button>';
+  }).join('');
+  $('#overlay').innerHTML =
+    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="close-overlay">‹</button>'
+    + '<div class="title" style="flex:1;text-align:center;font-size:19px;font-weight:700;min-width:0;'
+    + 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(p.name) + '</div>'
+    + '<button class="link-btn" data-act="proj-record" data-pid="' + pid + '" style="flex:0 0 auto">去记工</button></div></div>'
+    + '<div class="ov-body">'
+    + '<div class="tbl-sum">'
+    +   '<div class="cell"><div class="lab">累计工钱</div><div class="val blue">' + money(sum.wage) + '</div></div>'
+    +   '<div class="cell"><div class="lab">借支</div><div class="val green">' + money(sum.jie.amount) + '</div></div>'
+    +   '<div class="cell"><div class="lab">结算</div><div class="val green">' + money(sum.jiesuan.amount) + '</div></div>'
+    +   '<div class="cell"><div class="lab">未结算</div><div class="val orange">' + money(sum.unsettled) + '</div></div>'
+    + '</div>'
+    + '<div class="tbl-note">汇总为该项目累计，不随下方类型筛选变化；点任意一行可修改或删除</div>'
+    + '<div class="tbl-chips">'

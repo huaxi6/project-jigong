@@ -1,9 +1,4 @@
-  pageImgs.hiddenImgs.forEach((url, i) => {
-    fs.writeFileSync(path.join(DIR, 'screenshot-2' + (5 + i) + '-pdf-hide-page' + (i + 1) + '.png'),
-      Buffer.from(url.split(',')[1], 'base64'));
-  });
-  console.log('样例PDF已保存，显示版渲染图 screenshot-22/23，隐藏版 screenshot-25/26');
-  /* 统计页分享同样生成 PDF */
+成 PDF */
   await page.evaluate(() => { window.__pdfShare = null; });
   await page.click('[data-act="tab"][data-tab="stats"]');
   await page.waitForTimeout(300);
@@ -724,3 +719,32 @@
   ok((await text('#sheet')).includes('记工备份 / 记工自动备份.json'),
     '旧文件夹恢复来源兼容');
   await page.click('[data-act="confirm-ok"]');
+  await page.waitForTimeout(500);
+  ok((await text('#page')).includes('旧文件夹恢复'), '从旧文件夹恢复成功');
+  /* 恢复默认下载文件夹 */
+  await page.click('[data-act="backup-dir-open"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="backup-dir-default"]');
+  await page.waitForTimeout(400);
+  const defState = await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('jigong_v1'));
+    return { fileUri: s.backupFileUri, dirUri: s.backupDirUri, dirPath: s.backupDirPath,
+      page: document.querySelector('#page').textContent };
+  });
+  ok(defState.fileUri === '' && defState.dirUri === '' && defState.dirPath === ''
+    && defState.page.includes('下载文件夹 / 记工自动备份.json'),
+    '可恢复默认下载文件夹');
+
+  /* ===== v1.0.28 iOS 删除自定义备份位置：只保留默认本机 Documents =====
+     独立页面以 iOS 桥在 documentStart 注入（同真机 WKUserScript），
+     预置旧自定义位置+失效标记，启动应自动清理。 */
+  const iosPage = await browser.newPage({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2 });
+  iosPage.on('pageerror', e => errors.push('ios: ' + String(e)));
+  await iosPage.route('https://api.github.com/**', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: '{"tag_name":"v0.0.1","assets":[]}' }));
+  await iosPage.addInitScript(() => {
+    const std = price => ({ hours: 8, price, otHours: 6, otMode: 'gong', otHourPrice: Math.round(price / 6 * 100) / 100 });
+    const seed = {
+      role: 'worker', nickname: '苹果工友', sort: 'created', hideMoney: false, theme: 'blue',
+      calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null,
+      backupDirUri: 'b64-ios-dir', back

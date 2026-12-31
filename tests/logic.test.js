@@ -398,7 +398,7 @@ eq(L.parseGithubRelease({ tag_name: 'nightly' }, 'android'), null, '非版本tag
 
 /* v1.0.23 全新安装预置项目名 + 老数据不改名 */
 eq(L.DEFAULT_PROJECT_NAME, '未命名', '全新安装预置项目名为未命名');
-eq(L.APP_VERSION, '1.0.25', '安卓版本号保持1.0.25');
+eq(L.APP_VERSION, '1.0.26', '安卓版本号升1.0.26');
 const oldState = { role: 'leader', projects: [
     { id: 'a', name: '银川1', type: 'team', workers: ['张师傅'] },
     { id: 'b', name: '银川1', type: 'personal', workers: [] }],
@@ -445,4 +445,16 @@ ok(L.shouldPromptUpdate('1.0.25', L.parseGithubRelease(
 eq(L.backupFailHint('系统拒绝访问所选位置'), '自定义位置失效：系统拒绝访问所选位置，请点「备份位置」重新选择备份文件夹', '失效提示带真实原因');
 eq(L.backupFailHint(''), '自定义位置失效，请点「备份位置」重新选择备份文件夹', '无原因时仍引导重选');
 eq(L.backupFailHint(null), '自定义位置失效，请点「备份位置」重新选择备份文件夹', '空原因不崩');
+/* v1.0.28 iOS 删除自定义备份位置：清旧位置，安卓保留 */
+const bkIosOld = { backupDirUri: 'b64dir', backupDirName: '记工备份', backupFileUri: 'b64file', backupFileName: '记工备份 / 记工自动备份.json', backupDirPath: '/x' };
+eq(L.clearCustomBackupForIos(bkIosOld, true), true, 'iOS旧自定义位置被清理');
+eq(bkIosOld.backupDirUri + bkIosOld.backupFileUri + bkIosOld.backupDirPath, '', 'iOS清理后无自定义位置残留');
+eq(L.clearCustomBackupForIos(bkIosOld, true), false, 'iOS无自定义位置时不误报清理');
+const bkAndroidKeep = { backupDirPath: '/storage/emulated/0/Tencent/记工', backupFileUri: 'content://doc/1' };
+eq(L.clearCustomBackupForIos(bkAndroidKeep, false), false, '安卓不清自定义位置');
+eq(bkAndroidKeep.backupDirPath, '/storage/emulated/0/Tencent/记工', '安卓任意位置保留');
+eq(L.APP_VERSION, '1.0.26', '安卓版本号升1.0.26');
+eq(L.fmtBytes(153213), '150 KB', '下载大小格式化KB');
+eq(L.fmtBytes(1048576), '1 MB', '下载大小格式化MB');
+eq(L.parseGithubRelease({ tag_name: 'v1.0.26', assets: [{ name: 'a.apk', browser_download_url: 'https://x/a', size: 153213 }] }, 'android').size, 153213, '更新资产带大小');
 console.log(`逻辑测试全部通过：${n} 条断言`);

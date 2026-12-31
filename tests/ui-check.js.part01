@@ -150,7 +150,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(200);
   const mine = await text('#page');
-  ok(mine.includes('检查更新') && mine.includes('导出备份') && mine.includes('v1.0.25'), '我的页含更新/备份/版本');
+  ok(mine.includes('检查更新') && mine.includes('导出备份') && mine.includes('v1.0.26'), '我的页含更新/备份/版本');
   await shot('10-mine');
 
   /* 数据持久化：刷新后仍在 */
@@ -724,3 +724,9 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
     fs.writeFileSync(path.join(DIR, 'screenshot-2' + (2 + i) + '-pdf-show-page' + (i + 1) + '.png'),
       Buffer.from(url.split(',')[1], 'base64'));
   });
+  pageImgs.hiddenImgs.forEach((url, i) => {
+    fs.writeFileSync(path.join(DIR, 'screenshot-2' + (5 + i) + '-pdf-hide-page' + (i + 1) + '.png'),
+      Buffer.from(url.split(',')[1], 'base64'));
+  });
+  console.log('样例PDF已保存，显示版渲染图 screenshot-22/23，隐藏版 screenshot-25/26');
+  /* 统计页分享同样生

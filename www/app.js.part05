@@ -1,32 +1,4 @@
-      return r.projectId === pid && (!kind || r.kind === kind);
-    }).slice().sort(function (a, b) { return b.date.localeCompare(a.date) || b.createdAt - a.createdAt; });
-  var chips = [['', '全部']].concat(Object.keys(KIND_LABEL).map(function (k) { return [k, KIND_LABEL[k]]; }))
-    .map(function (c) {
-      return '<button class="chip' + (kind === c[0] ? ' on' : '') + '" data-act="table-kind" data-v="' + c[0]
-        + '" data-pid="' + pid + '">' + c[1] + '</button>';
-    }).join('');
-  var rows = list.map(function (r) {
-    var green = r.kind === 'jie' || r.kind === 'jiesuan';
-    return '<button class="tbl-row" data-act="flow-edit" data-id="' + r.id + '">'
-      + '<span class="dt">' + r.date + '</span>'
-      + '<span class="tag' + (green ? ' jie' : r.kind === 'rest' ? ' rest' : '') + '">' + KIND_LABEL[r.kind] + '</span>'
-      + '<span class="detail">' + esc(tableDetail(r)) + '</span>'
-      + '<span class="amt ' + (green ? 'green' : 'blue') + '">' + (r.kind === 'rest' ? '—' : '¥' + money(r.amount)) + '</span></button>';
-  }).join('');
-  $('#overlay').innerHTML =
-    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="close-overlay">‹</button>'
-    + '<div class="title" style="flex:1;text-align:center;font-size:19px;font-weight:700;min-width:0;'
-    + 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(p.name) + '</div>'
-    + '<button class="link-btn" data-act="proj-record" data-pid="' + pid + '" style="flex:0 0 auto">去记工</button></div></div>'
-    + '<div class="ov-body">'
-    + '<div class="tbl-sum">'
-    +   '<div class="cell"><div class="lab">累计工钱</div><div class="val blue">' + money(sum.wage) + '</div></div>'
-    +   '<div class="cell"><div class="lab">借支</div><div class="val green">' + money(sum.jie.amount) + '</div></div>'
-    +   '<div class="cell"><div class="lab">结算</div><div class="val green">' + money(sum.jiesuan.amount) + '</div></div>'
-    +   '<div class="cell"><div class="lab">未结算</div><div class="val orange">' + money(sum.unsettled) + '</div></div>'
-    + '</div>'
-    + '<div class="tbl-note">汇总为该项目累计，不随下方类型筛选变化；点任意一行可修改或删除</div>'
-    + '<div class="tbl-chips">' + chips + '</div>'
+ + chips + '</div>'
     + '<div class="tbl"><div class="tbl-head"><span>日期</span><span>类型</span><span>明细</span><span class="amt-h">金额</span></div>'
     + (rows || '<div class="empty">' + (kind ? '该类型暂无记录' : '暂无记录，点去记工添加') + '</div>')
     + '</div><div style="height:16px"></div></div>';
@@ -557,34 +529,34 @@ document.addEventListener('click', function (ev) {
     case 'import-data': { var f2 = $('#import-file'); if (f2) f2.click(); break; }
     case 'auto-backup-now': doAutoBackup(true); break;
     case 'backup-dir-open': {
-      var isIos = !!(window.AndroidBridge && AndroidBridge.isIOS)
-        || /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+      if (isIosApp()) {
+        /* iOS 删除自定义备份位置：弹窗只保留默认项 */
+        openSheet(sheetHead('备份位置') + '<div class="sh-body">'
+          + '<div class="gray" style="font-size:13.5px;line-height:1.6;margin:2px 0 10px">'
+          + '自动备份固定存本机 Documents 的「记工自动备份.json」，记工数据变更后自动更新，可从自动备份一键恢复。</div>'
+          + '<button class="menu-item" data-act="backup-dir-default"><span>使用默认本机 Documents</span>'
+          + '<span class="tick">✓</span></button>'
+          + '</div>');
+        break;
+      }
       var metaBk = loadMeta();
-      var guide = isIos
-        ? '点「选择保存位置」后，在系统文件界面进入任意文件夹（我的 iPhone、iCloud 各目录都可以，也可新建文件夹），点右上角「存储」把备份文件「记工自动备份.json」存到那里，之后自动更新这个文件。选完会当场试写校验，校验通过才保存。用全能签重签覆盖安装后，系统授权可能失效，失效时在这里重新选择一次即可，数据不受影响。'
-        : '备份可以存到手机任意位置：点「选择任意文件夹」在 app 里浏览全部文件夹（下载、Documents、微信目录等），进入或新建任意文件夹后点「备份到此文件夹」即可，之后自动更新那里的「记工自动备份.json」。第一次需打开一次「所有文件访问」权限。';
+      var guide = '备份可以存到手机任意位置：点「选择任意文件夹」在 app 里浏览全部文件夹（下载、Documents、微信目录等），进入或新建任意文件夹后点「备份到此文件夹」即可，之后自动更新那里的「记工自动备份.json」。第一次需打开一次「所有文件访问」权限。';
       openSheet(sheetHead('备份位置') + '<div class="sh-body">'
         + (metaBk.lastAutoBackupDirFailed
           ? '<div style="font-size:14px;line-height:1.6;color:#c62828;margin:2px 0 10px">⚠ '
             + esc(backupFailHint(metaBk.lastAutoBackupFailReason)) + '</div>' : '')
         + '<div class="gray" style="font-size:13.5px;line-height:1.6;margin:2px 0 10px">' + guide + '</div>'
-        + '<button class="menu-item" data-act="' + (isIos ? 'backup-file-pick' : 'backup-browse') + '"><span>' + (isIos ? (metaBk.lastAutoBackupDirFailed ? '重新选择保存位置…' : '选择保存位置…') : '选择任意文件夹…') + '</span>'
+        + '<button class="menu-item" data-act="backup-browse"><span>选择任意文件夹…</span>'
         + (hasCustomBackup() ? '<span class="tick">✓</span>' : '') + '</button>'
-        + (isIos
-          ? '<button class="menu-item" data-act="backup-dir-pick"><span>选择备份文件夹（备选）…</span></button>'
-          : '<button class="menu-item" data-act="backup-dir-pick"><span>用系统选择器选保存位置…</span></button>')
-        + '<button class="menu-item" data-act="backup-dir-default"><span>' + (isIos ? '使用默认本机 Documents' : '使用默认下载文件夹') + '</span>'
+        + '<button class="menu-item" data-act="backup-dir-pick"><span>用系统选择器选保存位置…</span></button>'
+        + '<button class="menu-item" data-act="backup-dir-default"><span>使用默认下载文件夹</span>'
         + (!hasCustomBackup() ? '<span class="tick">✓</span>' : '') + '</button>'
         + '</div>');
       break;
     }
     case 'backup-dir-pick': {
-      /* iOS 主方案选备份文件夹（目录授权稳定覆写）；安卓系统选择器备选选文件 */
-      var isIos2 = !!(window.AndroidBridge && AndroidBridge.isIOS)
-        || /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
-      if (isIos2 && window.AndroidBridge && AndroidBridge.pickBackupDir) {
-        try { AndroidBridge.pickBackupDir(); } catch (e) { toast('打开文件夹选择器失败'); }
-      } else if (window.AndroidBridge && AndroidBridge.pickBackupFile) {
+      if (isIosApp()) break;
+      if (window.AndroidBridge && AndroidBridge.pickBackupFile) {
         try { AndroidBridge.pickBackupFile(); } catch (e) { toast('打开保存位置选择失败'); }
       } else if (window.AndroidBridge && AndroidBridge.pickBackupDir) {
         try { AndroidBridge.pickBackupDir(); } catch (e) { toast('打开文件夹选择器失败'); }
@@ -614,12 +586,16 @@ document.addEventListener('click', function (ev) {
       });
       break;
     case 'backup-use-dir': window.__backupPathPicked(browsePath); break;
-    case 'backup-dir-default':
+    case 'backup-dir-default': {
+      var iosDef = isIosApp();
       state.backupDirUri = ''; state.backupDirName = '';
       state.backupFileUri = ''; state.backupFileName = '';
       state.backupDirPath = '';
-      save(); closeSheet(); render(); toast('已恢复默认下载文件夹');
+      if (iosDef) clearIosCustomBackup();
+      save(); closeSheet(); render();
+      toast(iosDef ? '已使用默认本机 Documents' : '已恢复默认下载文件夹');
       break;
+    }
     case 'restore-auto-backup': restoreFromAutoBackup(); break;
     case 'check-update':
       checkGithubUpdate(true);
@@ -632,7 +608,7 @@ document.addEventListener('click', function (ev) {
           toast('正在打开下载页，下载 IPA 后用全能签签名安装');
           openExternal(pu.downloadUrl || pu.pageUrl);
         } else if (pu.downloadUrl) {
-          if (window.AndroidBridge && AndroidBridge.downloadUpdate) AndroidBridge.downloadUpdate(pu.downloadUrl);
+          if (window.AndroidBridge && AndroidBridge.downloadUpdate) startUpdateDownload(pu);
           else openExternal(pu.downloadUrl);
         } else openExternal(pu.pageUrl);
       }
@@ -644,9 +620,23 @@ document.addEventListener('click', function (ev) {
       }
       closeSheet();
       break;
+    case 'update-cancel':
+      if (window.AndroidBridge && AndroidBridge.cancelUpdateDownload) AndroidBridge.cancelUpdateDownload();
+      updDl = null; closeSheet(); updBadge();
+      toast('已取消下载');
+      break;
+    case 'update-bg':
+      if (updDl) { updDl.bg = true; closeSheet(); updBadge(); toast('后台下载中，完成后提醒安装'); }
+      break;
+    case 'update-reopen':
+      if (updDl) { updDl.bg = false; showUpdateDownloadSheet(); }
+      break;
+    case 'update-install':
+      if (window.AndroidBridge && AndroidBridge.installDownloadedUpdate) AndroidBridge.installDownloadedUpdate();
+      break;
     case 'show-changelog':
       if (window.AndroidBridge && AndroidBridge.showChangelog) AndroidBridge.showChangelog();
-      else toast('v1.0.27 修复 iPhone 选备份位置点打开没反应');
+      else toast('v1.0.28 iPhone 删除自定义备份位置，自动备份固定存本机 Documents');
       break;
     case 'clear-data':
       confirmSheet('清空全部数据', '将删除全部项目和记工记录，不能恢复。建议先导出备份。确定清空？', '确定清空', function () {
@@ -696,6 +686,89 @@ function showUpdateSheet(info) {
     + '<div class="sh-foot" style="display:flex;gap:12px"><button class="btn-plain" style="flex:1" data-act="update-later">稍后</button>'
     + '<button class="btn-primary" style="flex:1;width:auto" data-act="update-now">立即更新</button></div>');
 }
+
+/* ===== 安卓更新下载抽屉（方案二：底部毛玻璃） ===== */
+var updDl = null; /* {version,size,state,done,total,speed,bg} */
+function updBadge() {
+  var b = $('#upd-badge'); if (!b) return;
+  if (updDl && updDl.bg && updDl.state !== 'error') {
+    var pct = updDl.total > 0 ? Math.min(100, Math.floor(updDl.done * 100 / updDl.total)) : 0;
+    b.textContent = (updDl.state === 'ready' ? '新版已下载 · 点此安装' : '下载中 ' + pct + '% · 点此查看');
+    b.classList.add('show');
+  } else b.classList.remove('show');
+}
+function updStageHtml(state) {
+  var stages = [['downloading', '下载中'], ['verifying', '校验中'], ['ready', '准备安装']];
+  var order = { downloading: 0, verifying: 1, ready: 2 };
+  var cur = order[state] != null ? order[state] : 0;
+  return stages.map(function (s, i) {
+    var cls = i < cur ? 'done' : (i === cur ? 'on' : '');
+    var dot = i < cur ? '✓ ' : (i === cur ? '● ' : '○ ');
+    return '<span class="' + cls + '">' + dot + s[1] + '</span>';
+  }).join('');
+}
+function showUpdateDownloadSheet() {
+  if (!updDl) return;
+  var ready = updDl.state === 'ready', err = updDl.state === 'error';
+  openSheet('<div class="upd-grab"></div><div class="upd-wrap">'
+    + '<div class="upd-top"><div class="upd-icon">记</div><div>'
+    + '<div class="upd-title">更新到 v' + esc(updDl.version) + '</div>'
+    + '<div class="upd-sub">当前 v' + esc(currentAppVersion()) + (updDl.size ? ' · 安装包 ' + fmtBytes(updDl.size) : '') + '</div>'
+    + '</div></div>'
+    + '<div class="upd-pct"><span id="upd-pct">0</span><small>%</small></div>'
+    + '<div class="upd-line" id="upd-line"></div>'
+    + '<div class="upd-bar"><i id="upd-fill"></i></div>'
+    + '<div class="upd-stages" id="upd-stages"></div>'
+    + '<div class="upd-btns">'
+    + (ready
+      ? '<button class="btn-plain" data-act="update-bg">稍后安装</button>'
+        + '<button class="btn-primary" data-act="update-install">立即安装</button>'
+      : err
+      ? '<button class="btn-plain" data-act="close-sheet">关闭</button>'
+        + '<button class="btn-primary" data-act="update-now">重新下载</button>'
+      : '<button class="btn-plain" data-act="update-cancel">取消</button>'
+        + '<button class="btn-primary" data-act="update-bg">后台下载</button>')
+    + '</div></div>');
+  updRender();
+}
+function updRender() {
+  if (!updDl) return;
+  var pct = updDl.state === 'ready' ? 100
+    : (updDl.total > 0 ? Math.min(100, Math.floor(updDl.done * 100 / updDl.total)) : 0);
+  var el;
+  if ((el = $('#upd-pct'))) el.textContent = pct;
+  if ((el = $('#upd-fill'))) el.style.width = pct + '%';
+  if ((el = $('#upd-stages'))) el.innerHTML = updStageHtml(updDl.state);
+  if ((el = $('#upd-line'))) {
+    if (updDl.state === 'ready') el.innerHTML = '<b>下载完成</b> · 校验通过，点立即安装覆盖更新，记工数据保留';
+    else if (updDl.state === 'verifying') el.innerHTML = '<b>正在校验</b> · ' + fmtBytes(updDl.done) + (updDl.total ? ' / ' + fmtBytes(updDl.total) : '');
+    else if (updDl.state === 'error') el.innerHTML = '<b>下载失败</b> · ' + esc(updDl.msg || '请确认网络后重试');
+    else el.innerHTML = '<b>正在下载</b> · ' + fmtBytes(updDl.done) + (updDl.total ? ' / ' + fmtBytes(updDl.total) : '')
+      + (updDl.speed ? ' · ' + fmtBytes(updDl.speed) + '/s' : '');
+  }
+  updBadge();
+}
+function startUpdateDownload(info) {
+  updDl = { version: info.version, size: info.size || 0, state: 'downloading',
+            done: 0, total: info.size || 0, speed: 0, bg: false, msg: '' };
+  pendingUpdate = info;
+  showUpdateDownloadSheet();
+  AndroidBridge.downloadUpdate(info.downloadUrl);
+}
+window.__updateProgress = function (state, done, total, speed, msg) {
+  if (!updDl) return;
+  updDl.state = state; updDl.done = Number(done) || 0;
+  if (Number(total) > 0) updDl.total = Number(total);
+  updDl.speed = Number(speed) || 0; updDl.msg = msg || '';
+  if (state === 'cancelled') { updDl = null; closeSheet(); updBadge(); return; }
+  if ((state === 'ready' || state === 'error') && updDl.bg) {
+    updDl.bg = false; showUpdateDownloadSheet(); return;
+  }
+  if ($('#sheet').classList.contains('show') && $('#upd-pct')) {
+    if (state === 'ready' || state === 'error') showUpdateDownloadSheet();
+    else updRender();
+  } else updBadge();
+};
 function checkGithubUpdate(manual) {
   if (updateCheckingJs) return;
   updateCheckingJs = true;

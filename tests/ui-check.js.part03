@@ -1,117 +1,88 @@
-  await page.waitForTimeout(500);
-  ok((await text('#page')).includes('旧文件夹恢复'), '从旧文件夹恢复成功');
-  /* 恢复默认下载文件夹 */
-  await page.click('[data-act="backup-dir-open"]');
-  await page.waitForTimeout(300);
-  await page.click('[data-act="backup-dir-default"]');
-  await page.waitForTimeout(400);
-  const defState = await page.evaluate(() => {
-    const s = JSON.parse(localStorage.getItem('jigong_v1'));
-    return { fileUri: s.backupFileUri, dirUri: s.backupDirUri, dirPath: s.backupDirPath,
-      page: document.querySelector('#page').textContent };
-  });
-  ok(defState.fileUri === '' && defState.dirUri === '' && defState.dirPath === ''
-    && defState.page.includes('下载文件夹 / 记工自动备份.json'),
-    '可恢复默认下载文件夹');
-
-  /* ===== v1.0.25 iOS 自定义备份位置（假桥模拟） =====
-     主方案选备份文件夹→目录书签写入；书签 stale 刷新静默更新；
-     已选文件位置（带父文件夹名）直写兼容，不用重选。 */
-  await page.evaluate(() => {
-    window.__iosPick = ''; window.__iosDirCapture = null; window.__iosFileCapture = null;
+upDirName: '记工备份',
+      backupFileUri: 'b64-ios-file', backupFileName: '记工备份 / 记工自动备份.json',
+      backupDirPath: '/old/path', teamWorkers: [],
+      projects: [{ id: 'ip1', name: '未命名', type: 'personal', createdAt: 1, workers: [], dian: std(500), bao: std(260) }],
+      records: []
+    };
+    try {
+      if (!localStorage.getItem('jigong_v1')) {
+        localStorage.setItem('jigong_v1', JSON.stringify(seed));
+        localStorage.setItem('jigong_v1_bak', JSON.stringify(seed));
+        localStorage.setItem('jigong_v1_meta', JSON.stringify({
+          lastAutoBackupAt: Date.now(), lastAutoBackupOk: true,
+          lastAutoBackupPlace: '记工备份 / 记工自动备份.json',
+          lastAutoBackupDirFailed: true, lastAutoBackupFailReason: '系统拒绝访问所选位置' }));
+      }
+    } catch (e) {}
+    window.__iosCalls = [];
     window.AndroidBridge = {
-      isIOS: true,
-      getVersion: () => '1.0.26', getUpdateSource: () => '', setUpdateUiOpen: () => {},
-      pickBackupDir: () => { window.__iosPick = 'dir';
-        setTimeout(() => window.__backupDirPicked('b64-ios-dir', '记工备份'), 30); },
-      pickBackupFile: () => { window.__iosPick = 'file';
-        setTimeout(() => window.__backupFilePicked('b64-ios-file', '记工备份 / 记工自动备份.json'), 30); },
-      autoBackupToDir: (uri, name, text) => { window.__iosDirCapture = { uri, name, text };
-        setTimeout(() => window.__autoBackupResult(true, '记工备份 / 记工自动备份.json', false), 30); },
-      autoBackupToFile: (uri, name, text) => { window.__iosFileCapture = { uri, name, text };
-        setTimeout(() => window.__autoBackupResult(true, '记工备份 / 记工自动备份.json', false), 30); },
-      readAutoBackupFromDir: () => { const s = JSON.parse(localStorage.getItem('jigong_v1'));
-        s.nickname = 'iOS文件夹恢复'; return JSON.stringify(s); },
-      readAutoBackupFromFile: () => { const s = JSON.parse(localStorage.getItem('jigong_v1'));
-        s.nickname = 'iOS文件恢复'; return JSON.stringify(s); },
-      autoBackup: (name, text) => setTimeout(
-        () => window.__autoBackupResult(true, '本机 Documents', false), 30),
-      readAutoBackup: () => ''
+      isIOS: true, getVersion: () => '1.0.28', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      autoBackup: (name, text) => { window.__iosCalls.push('autoBackup');
+        window.__iosDefaultText = text;
+        setTimeout(() => window.__autoBackupResult(true, '本机 Documents', false), 20); },
+      autoBackupToDir: () => window.__iosCalls.push('toDir'),
+      autoBackupToFile: () => window.__iosCalls.push('toFile'),
+      autoBackupToPath: () => window.__iosCalls.push('toPath'),
+      readAutoBackup: () => { window.__iosCalls.push('readDefault');
+        const st = JSON.parse(localStorage.getItem('jigong_v1')); st.nickname = '默认恢复';
+        return JSON.stringify(st); },
+      readAutoBackupFromDir: () => { window.__iosCalls.push('readDir'); return ''; },
+      readAutoBackupFromFile: () => { window.__iosCalls.push('readFile'); return ''; }
     };
   });
-  await page.click('[data-act="backup-dir-open"]');
-  await page.waitForTimeout(300);
-  const iosSheet = await text('#sheet');
-  ok(iosSheet.includes('选择保存位置') && iosSheet.includes('右上角「存储」')
-    && iosSheet.includes('选择备份文件夹（备选）'),
-    'iOS备份位置sheet主选保存位置并写明点存储确认');
-  await shot('55-ios-backup-guide');
-  await page.click('[data-act="backup-dir-pick"]');
-  await page.waitForTimeout(2600); /* 选完 save 防抖自动备份写所选文件夹 */
-  const iosDir = await page.evaluate(() => window.__iosDirCapture && {
-    pick: window.__iosPick, uri: window.__iosDirCapture.uri,
-    inState: JSON.parse(window.__iosDirCapture.text).backupDirUri,
-    page: document.querySelector('#page').textContent });
-  ok(iosDir && iosDir.pick === 'dir' && iosDir.uri === 'b64-ios-dir'
-    && iosDir.inState === 'b64-ios-dir'
-    && iosDir.page.includes('记工备份 / 记工自动备份.json')
-    && !iosDir.page.includes('自定义位置失效'),
-    'iOS选备份文件夹后自动备份稳定写入且不报失效');
-  /* 书签 stale 刷新：静默更新存档，下次写入用新书签 */
-  await page.evaluate(() => window.__backupBookmarkRefreshed('dir', 'b64-ios-dir-fresh', '记工备份'));
-  await page.waitForTimeout(200);
-  await page.click('[data-act="auto-backup-now"]');
-  await page.waitForTimeout(500);
-  const iosFresh = await page.evaluate(() => ({
-    uri: window.__iosDirCapture.uri,
-    stored: JSON.parse(localStorage.getItem('jigong_v1')).backupDirUri }));
-  ok(iosFresh.uri === 'b64-ios-dir-fresh' && iosFresh.stored === 'b64-ios-dir-fresh',
-    'iOS书签stale刷新后存档更新且后续写入用新书签');
-  await page.click('[data-act="restore-auto-backup"]');
-  await page.waitForTimeout(350);
-  ok((await text('#sheet')).includes('记工备份 / 记工自动备份.json'),
-    'iOS恢复来源为所选备份文件夹');
-  await page.click('[data-act="confirm-ok"]');
-  await page.waitForTimeout(500);
-  ok((await text('#page')).includes('iOS文件夹恢复'), 'iOS从备份文件夹恢复成功');
-  /* 已选文件位置兼容：显示带父文件夹，直写覆写不用重选 */
-  await page.evaluate(() => {
-    const s = JSON.parse(localStorage.getItem('jigong_v1'));
-    s.backupDirUri = ''; s.backupDirName = '';
-    s.backupFileUri = 'b64-ios-file'; s.backupFileName = '记工备份 / 记工自动备份.json';
-    localStorage.setItem('jigong_v1', JSON.stringify(s));
-    localStorage.setItem('jigong_v1_bak', JSON.stringify(s));
+  await iosPage.goto(URL);
+  await iosPage.waitForTimeout(600);
+  await iosPage.click('[data-act="tab"][data-tab="mine"]');
+  await iosPage.waitForTimeout(300);
+  const iosMine = (await iosPage.textContent('#page')) || '';
+  const iosState = await iosPage.evaluate(() => {
+    const st = JSON.parse(localStorage.getItem('jigong_v1'));
+    const meta = JSON.parse(localStorage.getItem('jigong_v1_meta') || '{}');
+    return { dirUri: st.backupDirUri, fileUri: st.backupFileUri, dirPath: st.backupDirPath,
+      failed: meta.lastAutoBackupDirFailed, reason: meta.lastAutoBackupFailReason,
+      hasEntry: !!document.querySelector('[data-act="backup-dir-open"]') };
   });
-  await page.reload();
-  await page.waitForTimeout(500);
-  await page.evaluate(() => {
-    window.__iosFileCapture = null;
-    window.AndroidBridge = {
-      isIOS: true, getVersion: () => '1.0.26', getUpdateSource: () => '', setUpdateUiOpen: () => {},
-      autoBackupToFile: (uri, name, text) => { window.__iosFileCapture = { uri, name, text };
-        setTimeout(() => window.__autoBackupResult(true, '记工备份 / 记工自动备份.json', false), 30); },
-      readAutoBackupFromFile: () => { const s = JSON.parse(localStorage.getItem('jigong_v1'));
-        s.nickname = 'iOS文件恢复'; return JSON.stringify(s); },
-      autoBackup: (name, text) => setTimeout(
-        () => window.__autoBackupResult(true, '本机 Documents', false), 30),
-      readAutoBackup: () => ''
-    };
-  });
+  ok(iosState.hasEntry && iosMine.includes('备份位置'), 'iOS我的页保留备份位置入口');
+  await iosPage.click('[data-act="backup-dir-open"]');
+  await iosPage.waitForTimeout(300);
+  const iosSheet = (await iosPage.textContent('#sheet')) || '';
+  ok(iosSheet.includes('使用默认本机 Documents') && iosSheet.includes('✓')
+    && iosSheet.includes('自动备份固定存本机 Documents')
+    && !iosSheet.includes('选择保存位置') && !iosSheet.includes('选择备份文件夹'),
+    'iOS备份位置弹窗只剩默认项打勾');
+  await iosPage.screenshot({ path: path.join(DIR, 'screenshot-55-ios-backup-default-sheet.png') });
+  console.log('截图 55-ios-backup-default-sheet');
+  await iosPage.click('[data-act="backup-dir-default"]');
+  await iosPage.waitForTimeout(300);
+  ok(iosMine.includes('自动备份') && iosMine.includes('本机 Documents')
+    && !iosMine.includes('自定义位置失效') && !iosMine.includes('记工备份 /'),
+    'iOS状态行只显示本机Documents无失效提示');
+  ok(iosState.dirUri === '' && iosState.fileUri === '' && iosState.dirPath === ''
+    && iosState.failed === false && !iosState.reason,
+    'iOS启动清掉旧自定义位置与失效标记');
+  ok(iosMine.includes('v1.0.28'), 'iOS我的页版本1.0.28');
+  await iosPage.screenshot({ path: path.join(DIR, 'screenshot-55-ios-mine-default-backup.png') });
+  await iosPage.click('[data-act="auto-backup-now"]');
+  await iosPage.waitForTimeout(500);
+  const iosCalls1 = await iosPage.evaluate(() => window.__iosCalls);
+  ok(iosCalls1.includes('autoBackup') && !iosCalls1.includes('toDir')
+    && !iosCalls1.includes('toFile') && !iosCalls1.includes('toPath'),
+    'iOS自动备份只写默认Documents不走自定义位置');
+  await iosPage.click('[data-act="restore-auto-backup"]');
+  await iosPage.waitForTimeout(350);
+  const iosRestoreSheet = (await iosPage.textContent('#sheet')) || '';
+  ok(iosRestoreSheet.includes('本机 Documents') && !iosRestoreSheet.includes('自定义位置失效'),
+    'iOS恢复来源为默认本机Documents');
+  await iosPage.click('[data-act="confirm-ok"]');
+  await iosPage.waitForTimeout(500);
+  ok(((await iosPage.textContent('#page')) || '').includes('默认恢复'),
+    'iOS从默认自动备份恢复成功');
+  await iosPage.close();
+  /* 安卓仍保留备份位置入口（主页面为安卓环境） */
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(300);
-  ok((await text('#page')).includes('记工备份 / 记工自动备份.json'),
-    'iOS已选文件位置显示带父文件夹');
-  await page.click('[data-act="auto-backup-now"]');
-  await page.waitForTimeout(500);
-  const iosFile = await page.evaluate(() => window.__iosFileCapture && {
-    uri: window.__iosFileCapture.uri, page: document.querySelector('#page').textContent });
-  ok(iosFile && iosFile.uri === 'b64-ios-file' && !iosFile.page.includes('自定义位置失效'),
-    'iOS已选文件位置直写覆写成功不用重选');
-  await page.evaluate(() => window.__backupBookmarkRefreshed('file', 'b64-ios-file-fresh', '记工备份 / 记工自动备份.json'));
-  await page.waitForTimeout(200);
-  ok(await page.evaluate(() =>
-    JSON.parse(localStorage.getItem('jigong_v1')).backupFileUri === 'b64-ios-file-fresh'),
-    'iOS文件书签stale刷新静默更新存档');
+  ok(await page.evaluate(() => !!document.querySelector('[data-act="backup-dir-open"]')),
+    '安卓我的页仍有备份位置入口');
 
   /* ===== v1.0.16 班组总览（方案一） ===== */
   await page.evaluate(() => {
@@ -685,42 +656,79 @@
     '无新版不弹窗');
   await page.evaluate(() => { window.fetch = window.__realFetch; });
 
-  /* ===== v1.0.26 iOS 失效原因透传 + 一键重选引导 ===== */
+  /* ===== 安卓更新下载抽屉（方案二，假桥进度全流程） ===== */
+  await page.evaluate(() => {
+    window.__dl = { url: '', cancelled: false, installed: false };
+    window.AndroidBridge = {
+      getVersion: () => '1.0.25', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      downloadUpdate: (u) => { window.__dl.url = u; },
+      cancelUpdateDownload: () => { window.__dl.cancelled = true; },
+      installDownloadedUpdate: () => { window.__dl.installed = true; },
+      autoBackup: () => {}
+    };
+    window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({
+      tag_name: 'v1.0.26', body: '【优化】下载抽屉', html_url: '',
+      assets: [{ name: 'project-jigong-v1.0.26.apk', browser_download_url: 'https://example.com/a.apk', size: 153213 }] }) });
+  });
+  await page.click('[data-act="check-update"]');
+  await page.waitForTimeout(500);
+  await page.click('[data-act="update-now"]');
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(() => window.__dl.url) === 'https://example.com/a.apk', '点立即更新调用原生下载');
+  await page.evaluate(() => window.__updateProgress('downloading', 96500, 153213, 131072, ''));
+  await page.waitForTimeout(300);
+  const dlTxt = await text('#sheet');
+  ok(dlTxt.includes('更新到 v1.0.26') && dlTxt.includes('63') && dlTxt.includes('正在下载')
+    && dlTxt.includes('下载中') && dlTxt.includes('校验中') && dlTxt.includes('准备安装')
+    && dlTxt.includes('取消') && dlTxt.includes('后台下载'), '下载抽屉方案二结构: ' + dlTxt.replace(/\s+/g, ' ').slice(0, 120));
+  await shot('57-update-download');
+  await page.click('[data-act="update-bg"]');
+  await page.waitForTimeout(250);
+  ok(await page.evaluate(() => document.getElementById('upd-badge').classList.contains('show')), '后台下载收起抽屉显示角标');
+  await page.evaluate(() => window.__updateProgress('verifying', 153213, 153213, 0, ''));
+  await page.waitForTimeout(200);
+  await page.evaluate(() => window.__updateProgress('ready', 153213, 153213, 0, ''));
+  await page.waitForTimeout(350);
+  ok((await text('#sheet')).includes('立即安装'), '后台下载完成弹窗提醒安装');
+  await page.click('[data-act="update-install"]');
+  await page.waitForTimeout(200);
+  ok(await page.evaluate(() => window.__dl.installed), '点立即安装调用原生安装');
+  await page.evaluate(() => { document.getElementById('sheet').classList.remove('show');
+    document.getElementById('sheet-mask').classList.remove('show'); });
+  /* 取消流程 */
+  await page.click('[data-act="check-update"]');
+  await page.waitForTimeout(500);
+  await page.click('[data-act="update-now"]');
+  await page.waitForTimeout(250);
+  await page.click('[data-act="update-cancel"]');
+  await page.waitForTimeout(250);
+  ok(await page.evaluate(() => window.__dl.cancelled), '点取消真取消原生下载');
+  ok(!(await page.evaluate(() => document.getElementById('sheet').classList.contains('show'))), '取消后抽屉关闭');
+
+  /* ===== v1.0.28 iOS 备份位置只剩默认项（主页面切 iOS 桥复核） ===== */
   await page.evaluate(() => {
     window.AndroidBridge = {
-      isIOS: true, getVersion: () => '1.0.26', getUpdateSource: () => '', setUpdateUiOpen: () => {},
-      pickBackupDir: () => setTimeout(() => window.__backupDirPicked('b64-ios-dir2', '记工备份'), 30),
-      autoBackupToDir: (uri, name, text) => {
-        window.__iosDirCapture = { uri, name, text };
-        setTimeout(() => window.__autoBackupResult(true, '记工备份 / 记工自动备份.json', false, ''), 20);
-      },
-      getLastBackupError: () => '系统拒绝访问所选位置（全能签重签覆盖后授权失效）'
+      isIOS: true, getVersion: () => '1.0.28', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      autoBackup: (name, text) => setTimeout(
+        () => window.__autoBackupResult(true, '本机 Documents', true, '旧失效原因'), 20)
     };
-    window.__autoBackupResult(true, '本机 Documents', true,
-      '系统拒绝访问所选位置（全能签重签覆盖后授权失效），请重新选择备份文件夹');
+    window.__autoBackupResult(true, '记工备份 / 记工自动备份.json', true, '旧失效原因');
   });
   await page.waitForTimeout(350);
-  const failPage = await text('#page');
-  ok(failPage.includes('自定义位置失效') && failPage.includes('系统拒绝访问所选位置'),
-    'iOS失效状态带真实原因不再黑盒');
+  const iosFinalPage = await text('#page');
+  ok(iosFinalPage.includes('备份位置') && !iosFinalPage.includes('自定义位置失效')
+    && iosFinalPage.includes('本机 Documents'),
+    'iOS旧失效结果被忽略只显示默认位置');
   await page.click('[data-act="backup-dir-open"]');
-  await page.waitForTimeout(350);
-  const failSheet = await text('#sheet');
-  ok(failSheet.includes('重新选择保存位置') && failSheet.includes('全能签重签覆盖')
-    && failSheet.includes('试写校验'),
-    'iOS失效sheet有一键重选+重签说明+试写校验文案');
-  await shot('56-ios-backup-fail-reason');
-  await page.click('[data-act="backup-dir-pick"]');
-  await page.waitForTimeout(400);
-  const reselected = await page.evaluate(() => ({
-    meta: JSON.parse(localStorage.getItem('jigong_v1_meta') || '{}'),
-    page: document.querySelector('#page').textContent }));
-  ok(reselected.meta.lastAutoBackupDirFailed === false
-    && !reselected.page.includes('自定义位置失效'),
-    'iOS重选文件夹试写成功后失效标记清除');
+  await page.waitForTimeout(300);
+  const iosFinalSheet = await text('#sheet');
+  ok(iosFinalSheet.includes('使用默认本机 Documents')
+    && !iosFinalSheet.includes('选择保存位置') && !iosFinalSheet.includes('选择备份文件夹'),
+    'iOS弹窗只剩默认项（复核）');
+  await shot('56-ios-mine-default-backup');
 
   assert.deepStrictEqual(errors, [], '页面 JS 错误: ' + errors.join(' | ')); checks++;
 
   await browser.close();
-  console.log(`UI 检查全部通过：${checks} 条断言，54 张截图（含PDF、主题、底栏毛玻璃、自动备份、班组总览/批量记工/工人明细/工人日历/批量生成PDF/iPhone15ProMax适配）`);
+  console.log(`UI 检查全部通过：${checks} 条断言，57 张截图（含PDF、主题、底栏毛玻璃、自动备份、班组总览/批量记工/工人明细/工人日历/批量生成PDF/iPhone15ProMax适配）`);
 })().catch(e => { console.error('UI 检查失败:', e.message); process.exit(1); });
