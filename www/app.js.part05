@@ -1,59 +1,3 @@
- + chips + '</div>'
-    + '<div class="tbl"><div class="tbl-head"><span>日期</span><span>类型</span><span>明细</span><span class="amt-h">金额</span></div>'
-    + (rows || '<div class="empty">' + (kind ? '该类型暂无记录' : '暂无记录，点去记工添加') + '</div>')
-    + '</div><div style="height:16px"></div></div>';
-  $('#overlay').classList.add('show');
-  ui.overlay = 'proj-table';
-}
-function openDaySheet(ds) {
-  var cp = calProject();
-  var list = state.records.filter(function (r) { return r.date === ds && (!cp || r.projectId === cp.id); })
-    .sort(function (a, b) { return a.createdAt - b.createdAt; });
-  var p = ds.split('-');
-  var title = Number(p[1]) + '月' + Number(p[2]) + '日' + (ds === todayStr() ? ' · 今天' : '');
-  openSheet(sheetHead(title)
-    + '<div class="sh-body">'
-    + (list.length ? list.map(flowItemHtml).join('') : '<div class="empty" style="padding:22px">这天还没记工</div>')
-    + '</div>'
-    + '<div class="sh-foot" style="display:flex;gap:12px">'
-    + '<button class="btn-outline" style="flex:1" data-act="day-jie" data-date="' + ds + '">记借支/结算</button>'
-    + '<button class="btn-primary" style="flex:1;width:auto" data-act="day-record" data-date="' + ds + '">记工</button></div>');
-}
-/* ================= 事件 ================= */
-function bindPage() {
-  var f = $('#import-file');
-  if (f) f.addEventListener('change', onImportPick);
-}
-function onImportPick(ev) {
-  var file = ev.target.files && ev.target.files[0];
-  if (!file) return;
-  var reader = new FileReader();
-  reader.onload = function () {
-    try {
-      var s = JSON.parse(reader.result);
-      if (!s || !Array.isArray(s.projects) || !Array.isArray(s.records)) throw new Error('bad');
-      confirmSheet('导入备份', '将用备份里的 ' + s.projects.length + ' 个项目、' + s.records.length
-        + ' 条记录覆盖当前数据，确定导入？', '确定导入', function () {
-        applyImportedState(s, '导入成功');
-      });
-    } catch (e) { toast('备份文件不正确，导入失败'); }
-  };
-  reader.readAsText(file);
-}
-document.addEventListener('input', function (ev) {
-  if (form && /^f-/.test(ev.target.id || '')) refreshCalc();
-  if (ev.target.id === 'team-search') {
-    teamSearchQ = ev.target.value;
-    var now = new Date();
-    var ov = teamOverview(state.records, rosterNames(),
-      monthRange(now.getFullYear(), now.getMonth() + 1), todayStr());
-    var box = document.getElementById('team-worker-list');
-    if (box) box.innerHTML = teamWorkerCardsHtml(ov, teamSearchQ);
-  }
-  if (ev.target.id === 'batch-search' && batch) {
-    batch.q = ev.target.value;
-    var bb = document.getElementById('batch-worker-list');
-    if (bb) bb.innerHTML = batchWorkerListHtml();
   }
   if (ev.target.id === 'bpdf-search' && batchPdf) {
     batchPdf.q = ev.target.value;
@@ -635,8 +579,7 @@ document.addEventListener('click', function (ev) {
       if (window.AndroidBridge && AndroidBridge.installDownloadedUpdate) AndroidBridge.installDownloadedUpdate();
       break;
     case 'show-changelog':
-      if (window.AndroidBridge && AndroidBridge.showChangelog) AndroidBridge.showChangelog();
-      else toast('v1.0.28 iPhone 删除自定义备份位置，自动备份固定存本机 Documents');
+      showChangelogSheet();
       break;
     case 'clear-data':
       confirmSheet('清空全部数据', '将删除全部项目和记工记录，不能恢复。建议先导出备份。确定清空？', '确定清空', function () {
@@ -675,24 +618,48 @@ function openExternal(url) {
 function showUpdateSheet(info) {
   pendingUpdate = info;
   var ios = updatePlatform() === 'ios';
-  var notes = info.notes || '（本次更新日志见 GitHub 发布页）';
-  openSheet(sheetHead('发现新版本 v' + info.version)
-    + '<div class="sh-body"><div style="font-size:15px;line-height:1.7;color:#444;padding:6px 2px;white-space:pre-wrap;word-break:break-word">'
-    + esc(notes) + '</div>'
-    + '<div class="gray" style="font-size:13.5px;line-height:1.6;padding:8px 2px 2px">当前版本 v' + esc(currentAppVersion())
-    + (ios ? '。点立即更新下载 IPA，再用全能签签名覆盖安装，记工数据保留（别先卸载）。'
-           : '。点立即更新下载新版覆盖安装，记工数据保留。')
-    + '</div></div>'
-    + '<div class="sh-foot" style="display:flex;gap:12px"><button class="btn-plain" style="flex:1" data-act="update-later">稍后</button>'
-    + '<button class="btn-primary" style="flex:1;width:auto" data-act="update-now">立即更新</button></div>');
+  var items = parseChangelogItems(info.notes);
+  if (!items.length) items = [{ tag: '更新', cls: 'other', text: '本次更新日志见 GitHub 发布页' }];
+  openSheet('<div class="upd-grab"></div><div class="upd-wrap">'
+    + '<div class="upd-top"><div class="upd-icon">记</div><div>'
+    + '<div class="upd-title">发现新版本 v' + esc(info.version) + '</div>'
+    + '<div class="upd-sub">当前 v' + esc(currentAppVersion())
+    + (info.size ? ' · 安装包 ' + fmtBytes(info.size) : '') + '</div></div></div>'
+    + '<div class="cl-list">' + clItemsHtml(items) + '</div>'
+    + '<div class="cl-note">' + (ios
+        ? '点立即更新下载 IPA，再用全能签签名覆盖安装，记工数据保留（别先卸载）'
+        : '点立即更新后在本抽屉内显示下载进度，覆盖安装记工数据保留') + '</div>'
+    + '<button class="btn-primary cl-big" data-act="update-now">立即更新</button>'
+    + '<button class="cl-later" data-act="update-later">稍后再说</button></div>');
 }
-
+var CHANGELOG_HISTORY = "v1.0.29（2027-01-01）\n【新增】发现新版本改为底部毛玻璃抽屉：日志条目列表，点立即更新原地变下载进度（百分比/大小/速度/三段状态，可取消、可后台下载）\n【优化】历史更新日志改为版本卡片：当前版本高亮，新增/优化/修复彩色标签\n【修复】iPhone 备份位置只保留默认本机 Documents，删除自定义选项与失效提示\n\nv1.0.25（2027-01-01）\n【修复】iPhone 自定义备份位置失效：改选备份文件夹稳定覆写，已选文件位置直写修复不用重选\n\nv1.0.24（2027-01-01）\n【修复】备份位置真正任意选：app 内置文件夹浏览器，任意目录可进、可新建、可选定（第一次需打开所有文件访问权限）\n\nv1.0.23（2026-12-31）\n【修复】安卓自定义备份位置选不中：改为选保存位置创建「记工自动备份.json」，下载/Documents 等任意位置可存，之后自动覆写更新\n\nv1.0.22（2026-12-31）\n【修复】全新安装预置项目名改为「未命名」（已有数据不改名、记录不动）\n【修复】自定义备份文件夹选不中：安卓/iOS 选择步骤写明，授权保存修复，失败明确提示\n\nv1.0.21（2026-12-31）\n【新增】GitHub 自动更新：打开 app 自动检查新版本并弹窗，点立即更新下载覆盖安装，不再需要粘贴更新源\n【新增】自动备份可自定义选择文件夹路径（我的页「备份文件夹」），不再只能存下载文件夹\n【新增】iOS 版（IPA）：苹果手机可用全能签签名安装，功能与安卓一致\n\nv1.0.20（2026-12-31）\n【适配】适配 iPhone 15 Pro Max 大屏尺寸与安全区（灵动岛/Home 指示条避让）\n\nv1.0.19（2026-12-31）\n【优化】工人日历页去掉分享按钮，PDF 统一走批量生成\n\nv1.0.18（2026-12-31）\n【新增】班组长模式批量生成多人员工 PDF\n【优化】批量记工与批量生成 PDF 默认不勾选工人，自己勾选（全选按钮保留）\n【新增】工人列表与批量操作支持搜索\n\nv1.0.17（2026-12-31）\n【新增】班组总览点记工打开工人日历页，可按工人生成 PDF\n\nv1.0.16（2026-12-31）\n【新增】班组长模式重构为班组总览：全班账目总览、工人卡片、批量记工、工人管理\n\nv1.0.15（2026-12-31）\n【优化】底栏拖动透镜改为椭圆形\n【新增】自动备份：数据自动备份到下载文件夹，防丢失可恢复\n【更名】app 更名为『项目记工』\n\nv1.0.14（2026-12-31）\n【优化】底栏静止与点按切换均为透明毛玻璃效果\n\nv1.0.13（2026-12-31）\n【优化】底栏拖动透镜尺寸调小\n\nv1.0.12（2026-12-31）\n【优化】底栏拖动动画重做为视频同款大透镜放大镜效果：弹性跟随、液态拉伸、松手回弹落位\n\nv1.0.11（2026-12-31）\n【新增】我的页主题设置：8 种主题颜色可选，全 app 即时生效并保存\n\nv1.0.10（2026-12-31）\n【优化】生成 PDF 时备注栏不再显示借支\n\nv1.0.9（2026-12-31）\n【优化】日历休息日『休』字改红色，日期下显示加班时长（隐藏金额时加班时长仍显示）\n【新增】日历借支日标记绿点\n\nv1.0.8（2026-12-31）\n【修复】底栏动画：透镜气泡松手立即消失不残留，页面切换不再重影，拖动时只有一个高亮，气泡尺寸贴合底栏\n\nv1.0.7（2026-12-31）\n【新增】记工页上班/加班快捷选项：1个工、选工天、选小时、上下午、休息（8种休息类型）；PDF 休息日显示『休』不标原因\n\nv1.0.6（2026-12-31）\n【优化】PDF 文件名去掉显示/隐藏后缀，只保留项目与月份\n\nv1.0.5（2026-12-31）\n【优化】PDF 样式精简：去掉标题、姓名与金额汇总等内容；分享生成时可选择显示工资或隐藏工资（隐藏版不含任何金额）\n\nv1.0.4（2026-12-31）\n【新增】分享自动生成 PDF 工资表：日历/统计点分享生成含每日日期、上班个工、加班小时、当日工资与汇总合计的 PDF，可直接发送或保存\n【优化】底栏拖动动画：按住横向拖动出现玻璃透镜气泡跟随放大图标，松手切换页面\n\nv1.0.3（2026-12-31）\n【优化】界面升级 iOS 风格悬浮玻璃底栏：毛玻璃胶囊+图标+选中高亮滑动，中间加号独立圆形按钮，卡片与弹窗圆角阴影优化\n\nv1.0.2（2026-12-31）\n【新增】日历可选择查看其他项目：点项目名切换全部/单个项目，本月工钱、个工加班、日期标记只算该项目，新增记工默认带入该项目\n【优化】项目卡片点名称/箭头打开该项目记工表格（日期/类型/明细/金额，可筛选可编辑），项目设置改从卡片左下设置按钮进入\n\nv1.0.1（2026-12-31）\n【新增】返回键：按返回先退上一层/关弹窗（记工、借支、项目设置、流水逐层返回，底部页面退回上一个），日历首页连按两次才退出，不再一按直接退出 app\n\nv1.0.0（2026-12-31）\n【新增】项目记工首版：日历记工（农历、点日期记工）、项目管理（最多50个、点工/包工工资标准、工人/班组长切换）\n【新增】记工（点工/包工/工量，自动算钱）、记借支/结算（分类、备注、照片留证、日期多选）\n【新增】统计（本月工钱、未结算、总计/按项目、详细流水、金额隐藏、分享汇总）\n【新增】应用内更新：我的页粘贴更新源后自动检查，弹窗看更新日志，一键下载覆盖安装保留数据；数据可导出/导入备份";
+function clItemsHtml(items) {
+  return items.map(function (it) {
+    return '<div class="cl-item"><span class="cl-badge ' + it.cls + '">' + esc(it.tag) + '</span>'
+      + '<div class="cl-text">' + esc(it.text) + '</div></div>';
+  }).join('');
+}
+function showChangelogSheet() {
+  var cur = currentAppVersion();
+  var groups = parseChangelogHistory(CHANGELOG_HISTORY);
+  openSheet('<div class="upd-grab"></div><div class="upd-wrap">'
+    + '<div class="cl-headrow"><div><div class="upd-title">更新日志</div>'
+    + '<div class="upd-sub">当前版本 <b style="color:var(--primary)">v' + esc(cur) + '</b> · 共 ' + groups.length + ' 个版本</div></div>'
+    + '<button class="cl-x" data-act="close-sheet">×</button></div>'
+    + '<div class="cl-scroll">' + groups.map(function (g) {
+        var isCur = g.version === cur;
+        return '<div class="cl-card' + (isCur ? ' cur' : '') + '"><div class="cl-ver"><b>v' + esc(g.version) + '</b>'
+          + (isCur ? '<span class="cl-cur">当前版本</span>' : '')
+          + '<span class="cl-date">' + esc(g.date) + '</span></div>' + clItemsHtml(g.items) + '</div>';
+      }).join('') + '</div>'
+    + '<button class="btn-primary cl-close" data-act="close-sheet">知道了</button></div>');
+}
 /* ===== 安卓更新下载抽屉（方案二：底部毛玻璃） ===== */
 var updDl = null; /* {version,size,state,done,total,speed,bg} */
 function updBadge() {
   var b = $('#upd-badge'); if (!b) return;
   if (updDl && updDl.bg && updDl.state !== 'error') {
-    var pct = updDl.total > 0 ? Math.min(100, Math.floor(updDl.done * 100 / updDl.total)) : 0;
+    var pct = updDl.total > 0 ? Math.min(100, Math.round(updDl.done * 100 / updDl.total)) : 0;
     b.textContent = (updDl.state === 'ready' ? '新版已下载 · 点此安装' : '下载中 ' + pct + '% · 点此查看');
     b.classList.add('show');
   } else b.classList.remove('show');
@@ -734,7 +701,7 @@ function showUpdateDownloadSheet() {
 function updRender() {
   if (!updDl) return;
   var pct = updDl.state === 'ready' ? 100
-    : (updDl.total > 0 ? Math.min(100, Math.floor(updDl.done * 100 / updDl.total)) : 0);
+    : (updDl.total > 0 ? Math.min(100, Math.round(updDl.done * 100 / updDl.total)) : 0);
   var el;
   if ((el = $('#upd-pct'))) el.textContent = pct;
   if ((el = $('#upd-fill'))) el.style.width = pct + '%';

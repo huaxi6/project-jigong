@@ -3,7 +3,6 @@ package com.xingchen.jigong;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.ProgressDialog;
 import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
@@ -102,6 +101,10 @@ public class MainActivity extends Activity {
     // 齿轮设置（更新源输入框）打开时为 true：自动检查发现新版只提示不弹窗，
     // 绝不遮住用户正在粘贴的输入框。
     private volatile boolean updateUiOpen = false;
+    // 更新下载（方案二抽屉）：原生线程下载，进度回调 JS；取消置标志并断开连接
+    private volatile boolean updateCancel = false;
+    private volatile HttpURLConnection updateConn = null;
+    private volatile File downloadedApk = null;
     private boolean usingFallback = false;
 
     @Override
@@ -738,7 +741,11 @@ public class MainActivity extends Activity {
 
     /** 历史版本更新日志（每次发布新版时在本列表顶部追加一条）。 */
     private static final String CHANGELOG_HISTORY =
-                        "v1.0.25（2027-01-01）\n"
+                        "v1.0.29（2027-01-01）\n"
+            + "【新增】发现新版本改为底部毛玻璃抽屉：日志条目列表，点立即更新原地变下载进度（百分比/大小/速度/三段状态，可取消、可后台下载）\n"
+            + "【优化】历史更新日志改为版本卡片：当前版本高亮，新增/优化/修复彩色标签\n"
+            + "【修复】iPhone 备份位置只保留默认本机 Documents，删除自定义选项与失效提示\n"
+            + "\nv1.0.25（2027-01-01）\n"
             + "【修复】iPhone 自定义备份位置失效：改选备份文件夹稳定覆写，已选文件位置直写修复不用重选\n"
             + "\nv1.0.24（2027-01-01）\n"
             + "【修复】备份位置真正任意选：app 内置文件夹浏览器，任意目录可进、可新建、可选定（第一次需打开所有文件访问权限）\n"
@@ -814,41 +821,67 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
+    private void jsUpdateProgress(String state, long done, long total, long speed, String msg) {
+        final String js = "window.__updateProgress && window.__updateProgress('"
+                + state + "'," + done + "," + total + "," + speed + ",'"
+                + (msg == null ? "" : msg.replace("\\", "").replace("'", "")) + "')";
+        runOnUiThread(() -> { if (webView != null) webView.evaluateJavascript(js, null); });
+    }
+
     private void downloadAndInstall(final String apkUrl) {
-        final ProgressDialog progress = new ProgressDialog(this);
-        progress.setTitle("正在下载新版本");
-        progress.setMessage("下载完成后将自动打开安装，覆盖更新保留存档");
-        progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
-        progress.setMax(100);
-        progress.setCancelable(false);
-        try { progress.show(); } catch (Throwable ignored) {}
+        updateCancel = false;
+        downloadedApk = null;
         new Thread(() -> {
+            long done = 0, total = 0;
             try {
                 File dir = new File(getCacheDir(), "updates");
                 if (!dir.exists()) dir.mkdirs();
                 File out = new File(dir, "jigong-update.apk");
                 HttpURLConnection conn = (HttpURLConnection) new URL(apkUrl).openConnection();
+                updateConn = conn;
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(60000);
                 conn.setInstanceFollowRedirects(true);
-                int total = conn.getContentLength();
+                total = conn.getContentLengthLong();
+                jsUpdateProgress("downloading", 0, total, 0, "");
+                long startMs = System.currentTimeMillis(), lastMs = startMs, lastDone = 0;
+                double speed = 0;
                 try (InputStream in = conn.getInputStream();
                      OutputStream os = new FileOutputStream(out)) {
                     byte[] buf = new byte[65536];
-                    long done = 0;
                     int n;
                     while ((n = in.read(buf)) > 0) {
+                        if (updateCancel) break;
                         os.write(buf, 0, n);
                         done += n;
-                        if (total > 0) {
-                            final int pct = (int) (done * 100 / total);
-                            runOnUiThread(() -> progress.setProgress(pct));
+                        long now = System.currentTimeMillis();
+                        if (now - lastMs >= 200) {
+                            double inst = (done - lastDone) * 1000.0 / Math.max(1, now - lastMs);
+                            speed = speed == 0 ? inst : speed * 0.6 + inst * 0.4;
+                            lastMs = now; lastDone = done;
+                            jsUpdateProgress("downloading", done, total, (long) speed, "");
                         }
                     }
                 }
-                runOnUiThread(() -> { progress.dismiss(); installApk(out); });
+                if (updateCancel) {
+                    try { out.delete(); } catch (Throwable ignored) {}
+                    jsUpdateProgress("cancelled", done, total, 0, "");
+                    return;
+                }
+                jsUpdateProgress("verifying", done, total, 0, "");
+                boolean ok = out.length() > 0 && (total <= 0 || out.length() == total)
+                        && getPackageManager().getPackageArchiveInfo(out.getAbsolutePath(), 0) != null;
+                if (!ok) {
+                    jsUpdateProgress("error", done, total, 0, "安装包校验不通过，请重新下载");
+                    return;
+                }
+                downloadedApk = out;
+                jsUpdateProgress("ready", done, total > 0 ? total : done, 0, "");
             } catch (Throwable e) {
-                runOnUiThread(() -> { progress.dismiss(); toast("下载失败，请确认网络后重试"); });
+                if (updateCancel) jsUpdateProgress("cancelled", done, total, 0, "");
+                else jsUpdateProgress("error", done, total, 0, "请确认网络后重试");
+            } finally {
+                updateConn = null;
             }
         }).start();
     }
@@ -921,6 +954,22 @@ public class MainActivity extends Activity {
         public void downloadUpdate(final String url) {
             runOnUiThread(() -> {
                 if (url != null && url.startsWith("https://")) downloadAndInstall(url);
+            });
+        }
+
+        /** 抽屉点「取消」：真取消下载线程。 */
+        @JavascriptInterface
+        public void cancelUpdateDownload() {
+            updateCancel = true;
+            try { if (updateConn != null) updateConn.disconnect(); } catch (Throwable ignored) {}
+        }
+
+        /** 抽屉点「立即安装」：安装已下载校验通过的 APK。 */
+        @JavascriptInterface
+        public void installDownloadedUpdate() {
+            runOnUiThread(() -> {
+                if (downloadedApk != null && downloadedApk.exists()) installApk(downloadedApk);
+                else toast("安装包不存在，请重新下载");
             });
         }
 

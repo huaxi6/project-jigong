@@ -1,7 +1,3 @@
-upDirName: '记工备份',
-      backupFileUri: 'b64-ios-file', backupFileName: '记工备份 / 记工自动备份.json',
-      backupDirPath: '/old/path', teamWorkers: [],
-      projects: [{ id: 'ip1', name: '未命名', type: 'personal', createdAt: 1, workers: [], dian: std(500), bao: std(260) }],
       records: []
     };
     try {
@@ -16,7 +12,7 @@ upDirName: '记工备份',
     } catch (e) {}
     window.__iosCalls = [];
     window.AndroidBridge = {
-      isIOS: true, getVersion: () => '1.0.28', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      isIOS: true, getVersion: () => '1.0.29', getUpdateSource: () => '', setUpdateUiOpen: () => {},
       autoBackup: (name, text) => { window.__iosCalls.push('autoBackup');
         window.__iosDefaultText = text;
         setTimeout(() => window.__autoBackupResult(true, '本机 Documents', false), 20); },
@@ -60,7 +56,7 @@ upDirName: '记工备份',
   ok(iosState.dirUri === '' && iosState.fileUri === '' && iosState.dirPath === ''
     && iosState.failed === false && !iosState.reason,
     'iOS启动清掉旧自定义位置与失效标记');
-  ok(iosMine.includes('v1.0.28'), 'iOS我的页版本1.0.28');
+  ok(iosMine.includes('v1.0.29'), 'iOS我的页版本1.0.29');
   await iosPage.screenshot({ path: path.join(DIR, 'screenshot-55-ios-mine-default-backup.png') });
   await iosPage.click('[data-act="auto-backup-now"]');
   await iosPage.waitForTimeout(500);
@@ -625,7 +621,7 @@ upDirName: '记工备份',
     window.fetch = (url) => Promise.resolve({
       ok: true,
       json: () => Promise.resolve({
-        tag_name: 'v9.9.9', body: '【新增】测试新版日志',
+        tag_name: 'v9.9.9', body: '【新增】测试新版日志\n【修复】修个问题',
         html_url: 'https://github.com/huaxi6/project-jigong/releases/tag/v9.9.9',
         assets: [{ name: 'project-jigong-v9.9.9.apk', browser_download_url: 'https://example.com/a.apk' }]
       })
@@ -639,7 +635,7 @@ upDirName: '记工备份',
   await page.waitForTimeout(600);
   const updTxt = await text('#sheet');
   ok(updTxt.includes('发现新版本 v9.9.9') && updTxt.includes('测试新版日志')
-    && updTxt.includes('立即更新') && updTxt.includes('稍后'), '有新版弹窗显示版本+日志+立即更新/稍后');
+    && updTxt.includes('立即更新') && updTxt.includes('稍后再说'), '有新版弹窗显示版本+日志+立即更新/稍后');
   await shot('52-update-dialog');
   await page.click('[data-act="update-later"]');
   await page.waitForTimeout(300);
@@ -660,14 +656,14 @@ upDirName: '记工备份',
   await page.evaluate(() => {
     window.__dl = { url: '', cancelled: false, installed: false };
     window.AndroidBridge = {
-      getVersion: () => '1.0.25', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      getVersion: () => '1.0.29', getUpdateSource: () => '', setUpdateUiOpen: () => {},
       downloadUpdate: (u) => { window.__dl.url = u; },
       cancelUpdateDownload: () => { window.__dl.cancelled = true; },
       installDownloadedUpdate: () => { window.__dl.installed = true; },
       autoBackup: () => {}
     };
     window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({
-      tag_name: 'v1.0.26', body: '【优化】下载抽屉', html_url: '',
+      tag_name: 'v9.9.9', body: '【优化】下载抽屉', html_url: '',
       assets: [{ name: 'project-jigong-v1.0.26.apk', browser_download_url: 'https://example.com/a.apk', size: 153213 }] }) });
   });
   await page.click('[data-act="check-update"]');
@@ -678,7 +674,7 @@ upDirName: '记工备份',
   await page.evaluate(() => window.__updateProgress('downloading', 96500, 153213, 131072, ''));
   await page.waitForTimeout(300);
   const dlTxt = await text('#sheet');
-  ok(dlTxt.includes('更新到 v1.0.26') && dlTxt.includes('63') && dlTxt.includes('正在下载')
+  ok(dlTxt.includes('更新到 v9.9.9') && dlTxt.includes('63') && dlTxt.includes('正在下载')
     && dlTxt.includes('下载中') && dlTxt.includes('校验中') && dlTxt.includes('准备安装')
     && dlTxt.includes('取消') && dlTxt.includes('后台下载'), '下载抽屉方案二结构: ' + dlTxt.replace(/\s+/g, ' ').slice(0, 120));
   await shot('57-update-download');
@@ -705,10 +701,21 @@ upDirName: '记工备份',
   ok(await page.evaluate(() => window.__dl.cancelled), '点取消真取消原生下载');
   ok(!(await page.evaluate(() => document.getElementById('sheet').classList.contains('show'))), '取消后抽屉关闭');
 
+  /* ===== 历史更新日志抽屉（方案二） ===== */
+  await page.click('[data-act="show-changelog"]');
+  await page.waitForTimeout(350);
+  const clTxt = await text('#sheet');
+  ok(clTxt.includes('更新日志') && clTxt.includes('v1.0.29') && clTxt.includes('当前版本')
+    && clTxt.includes('优化') && clTxt.includes('v1.0.0') && clTxt.includes('知道了'),
+    '历史日志抽屉版本分组+当前标记+标签: ' + clTxt.replace(/\s+/g,' ').slice(0,160));
+  await shot('58-changelog-sheet');
+  await page.click('.cl-close');
+  await page.waitForTimeout(250);
+
   /* ===== v1.0.28 iOS 备份位置只剩默认项（主页面切 iOS 桥复核） ===== */
   await page.evaluate(() => {
     window.AndroidBridge = {
-      isIOS: true, getVersion: () => '1.0.28', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      isIOS: true, getVersion: () => '1.0.29', getUpdateSource: () => '', setUpdateUiOpen: () => {},
       autoBackup: (name, text) => setTimeout(
         () => window.__autoBackupResult(true, '本机 Documents', true, '旧失效原因'), 20)
     };
@@ -730,5 +737,5 @@ upDirName: '记工备份',
   assert.deepStrictEqual(errors, [], '页面 JS 错误: ' + errors.join(' | ')); checks++;
 
   await browser.close();
-  console.log(`UI 检查全部通过：${checks} 条断言，57 张截图（含PDF、主题、底栏毛玻璃、自动备份、班组总览/批量记工/工人明细/工人日历/批量生成PDF/iPhone15ProMax适配）`);
+  console.log(`UI 检查全部通过：${checks} 条断言，58 张截图（含PDF、主题、底栏毛玻璃、自动备份、班组总览/批量记工/工人明细/工人日历/批量生成PDF/iPhone15ProMax适配）`);
 })().catch(e => { console.error('UI 检查失败:', e.message); process.exit(1); });

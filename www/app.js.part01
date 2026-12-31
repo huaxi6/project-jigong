@@ -416,7 +416,7 @@ function buildPdfFromJpegs(images) {
 
 /* ---------- GitHub 更新检查（纯函数） ---------- */
 var GITHUB_REPO = 'huaxi6/project-jigong';
-var APP_VERSION = '1.0.26'; /* 安卓1.0.26；iOS版本由原生getVersion返回1.0.28 */
+var APP_VERSION = '1.0.29'; /* 两端统一1.0.29 */
 function parseVersion(v) {
   var m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -449,6 +449,28 @@ function parseGithubRelease(release, platform) {
     assetName: asset ? asset.name : '',
     size: asset ? (Number(asset.size) || 0) : 0
   };
+}
+
+/* 更新日志条目解析：【新增/优化/修复】标签 + 文本 */
+function parseChangelogItems(notes) {
+  return String(notes || '').split(/\n+/).map(function (s) { return s.trim(); })
+    .filter(function (s) { return s && !/^v\d+\.\d+\.\d+/.test(s); })
+    .map(function (s) {
+      var m = s.match(/^【([^】]+)】\s*(.*)$/);
+      var tag = m ? m[1] : '';
+      var cls = tag === '新增' ? 'add' : tag === '优化' || tag === '适配' || tag === '更名' ? 'opt'
+        : tag === '修复' ? 'fix' : 'other';
+      return { tag: tag || '更新', cls: cls, text: m ? m[2] : s };
+    });
+}
+function parseChangelogHistory(text) {
+  var groups = [], cur = null;
+  String(text || '').split(/\n/).forEach(function (line) {
+    var m = line.trim().match(/^v(\d+\.\d+\.\d+)（([^）]*)）$/);
+    if (m) { cur = { version: m[1], date: m[2], items: [] }; groups.push(cur); }
+    else if (cur && line.trim()) cur.items.push(parseChangelogItems(line)[0]);
+  });
+  return groups;
 }
 function fmtBytes(n) {
   n = Number(n) || 0;
@@ -539,7 +561,8 @@ if (typeof module !== 'undefined' && module.exports) {
     clearCustomBackupForIos: clearCustomBackupForIos,
     parseVersion: parseVersion, compareVersion: compareVersion,
     pickReleaseAsset: pickReleaseAsset, parseGithubRelease: parseGithubRelease,
-    shouldPromptUpdate: shouldPromptUpdate, fmtBytes: fmtBytes
+    shouldPromptUpdate: shouldPromptUpdate, fmtBytes: fmtBytes,
+    parseChangelogItems: parseChangelogItems, parseChangelogHistory: parseChangelogHistory
   };
 }
 
@@ -763,96 +786,3 @@ window.__backupFilePicked = function (uri, name) {
   closeSheet(); render();
   toast('备份位置已设为「' + state.backupFileName + '」');
 };
-/* 原生选择失败回调（取消/授权失败）：明确提示，不静默像没选中 */
-/* iOS 书签 stale 时原生重建后回调：静默更新存档书签，不触发备份不弹窗 */
-window.__backupBookmarkRefreshed = function (kind, uri, name) {
-  if (!uri || isIosApp()) return;
-  if (kind === 'file' && state.backupFileUri) {
-    state.backupFileUri = String(uri);
-    if (name) state.backupFileName = String(name);
-  } else if (kind === 'dir' && state.backupDirUri) {
-    state.backupDirUri = String(uri);
-    if (name) state.backupDirName = String(name);
-  } else return;
-  try {
-    var text = JSON.stringify(state);
-    localStorage.setItem(LS_BAK_KEY, text);
-    localStorage.setItem(LS_KEY, text);
-  } catch (e) {}
-};
-window.__backupDirPickFailed = function (msg) {
-  toast(msg || '没选上备份位置，请重新选择保存位置再试');
-};
-window.__backupFilePickFailed = window.__backupDirPickFailed;
-
-/* ===== v1.0.24 内置文件夹浏览器（安卓任意位置） =====
-   系统选择器在小米上锁死（根目录空白/文件夹选不中），改 app 内浏览
-   全部存储：任意目录可进、可新建、选定后备份写该目录。需一次
-   「所有文件访问」授权（系统设置页打开开关，回来即可选）。 */
-var browsePath = '';
-function openBackupBrowser(path) {
-  if (!window.AndroidBridge || !AndroidBridge.listStorageDir) { toast('在 app 里打开才能选择备份位置'); return; }
-  var info = null;
-  try { info = JSON.parse(AndroidBridge.listStorageDir(path || '')); } catch (e) {}
-  if (!info) { toast('打开文件夹失败，请重试'); return; }
-  browsePath = info.path || '/storage/emulated/0';
-  var html = sheetHead('选择备份文件夹')
-    + '<div class="sh-body">'
-    + '<div class="gray" style="font-size:13.5px;line-height:1.6;margin:2px 0 8px">当前：' + esc(browsePath)
-    + '<br>进入任意文件夹（下载、Documents、微信目录等都可以），也可新建文件夹，选好后点下方「备份到此文件夹」，备份文件「记工自动备份.json」就存这里，之后自动更新。</div>';
-  if (info.needPermission) {
-    html += '<div style="font-size:15px;line-height:1.7;color:#444;padding:6px 2px">第一次选任意位置需要打开「所有文件访问」权限：点下面按钮到系统设置里打开开关，再返回 app 点「选择任意文件夹」即可。只用于把备份写到你选的位置。</div>'
-      + '<button class="menu-item" data-act="backup-grant"><span class="blue">去打开所有文件访问权限…</span></button>';
-  } else {
-    if (info.parent) html += '<button class="menu-item" data-act="backup-browse-dir" data-v="' + esc(info.parent) + '"><span>⬆ 上一级</span></button>';
-    html += (info.dirs || []).map(function (d) {
-      return '<button class="menu-item" data-act="backup-browse-dir" data-v="' + esc(d.path) + '"><span>📁 ' + esc(d.name) + '</span><span class="chev">›</span></button>';
-    }).join('');
-    if (!(info.dirs || []).length) html += '<div class="gray" style="padding:10px 2px">这个文件夹里没有子文件夹，可直接备份到这里，或新建一个。</div>';
-    html += '<button class="menu-item" data-act="backup-mkdir"><span class="blue">＋ 新建文件夹</span></button>';
-  }
-  html += '</div>';
-  if (!info.needPermission) {
-    html += '<div class="sh-foot"><button class="btn-primary" data-act="backup-use-dir">备份到此文件夹</button></div>';
-  }
-  openSheet(html);
-}
-window.__backupPathPicked = function (path) {
-  if (!path) return;
-  if (isIosApp()) return; /* iOS 无自定义备份位置 */
-  state.backupDirPath = String(path);
-  state.backupFileUri = ''; state.backupFileName = '';
-  state.backupDirUri = ''; state.backupDirName = '';
-  var meta = loadMeta(); meta.lastAutoBackupDirFailed = false; meta.lastAutoBackupFailReason = '';
-  try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
-  save(); closeSheet(); render();
-  toast('备份位置已设为「' + state.backupDirPath + '」');
-};
-function autoBackupStatusText() {
-  var meta = loadMeta();
-  if (!meta.lastAutoBackupAt) return '尚未备份 · 点按立即备份';
-  var d = new Date(meta.lastAutoBackupAt);
-  var t = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
-  if (isIosApp()) return (meta.lastAutoBackupOk ? '上次备份 ' : '上次备份失败 ') + t + ' · 本机 Documents';
-  var place = meta.lastAutoBackupPlace || backupDirLabel();
-  return (meta.lastAutoBackupOk ? '上次备份 ' : '上次备份失败 ') + t + ' · ' + place
-    + (meta.lastAutoBackupDirFailed ? '（' + backupFailHint(meta.lastAutoBackupFailReason) + '）' : '');
-}
-function save() {
-  var text = JSON.stringify(state);
-  try {
-    /* 双份冗余：先写备份键再写主键，任一写坏/中断另一份仍完整 */
-    localStorage.setItem(LS_BAK_KEY, text);
-    localStorage.setItem(LS_KEY, text);
-  } catch (e) { toast('保存失败：存储空间不足，可删掉照片或导出备份后清理'); return; }
-  if (suppressAutoBackupOnce) { suppressAutoBackupOnce = false; return; }
-  dataLostSuspect = false; /* 用户已产生新数据，恢复自动备份 */
-  scheduleAutoBackup();
-}
-/* 导入/恢复共用：覆盖当前数据（调用前已二次确认） */
-function applyImportedState(s, msg) {
-  state = normalizeState(s) || s;
-  clearIosCustomBackup(); /* 导入的备份带自定义位置时，iOS 同样清掉只用默认 */
-  calProject();
-  if (state.lastProjectId && !projById(state.lastProjectId)) state.lastProjectId = '';
-  ui.statsPro

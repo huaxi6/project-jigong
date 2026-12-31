@@ -1,4 +1,71 @@
- + esc(th.name) + ' <span class="chev">›</span></span></button>'
+  collectBatchPdf();
+  if (batchPdfGenerating) return;
+  var list = batchPdf.selected.slice();
+  if (!list.length) { toast('先选工人'); return; }
+  var proj = projById(batchPdf.projectId);
+  if (!proj) { toast('请选择项目'); return; }
+  var showWage = batchPdf.showWage, y = batchPdf.y, m = batchPdf.m, pid = batchPdf.projectId;
+  state.lastPdfShowWage = showWage;
+  state.lastBatchProjectId = pid;
+  save();
+  batchPdfGenerating = true;
+  closeSheet();
+  var files = [], failures = [];
+  function step(i) {
+    if (i >= list.length) { finish(); return; }
+    toast('正在生成 ' + (i + 1) + '/' + list.length + '：' + list[i]);
+    setTimeout(function () {
+      try {
+        var report = buildWorkerReportFor(showWage, pid, list[i], y, m);
+        files.push({ name: report.filename, base64: bytesToBase64(generatePdfBytes(report)) });
+      } catch (e) { failures.push(list[i]); }
+      step(i + 1);
+    }, 30);
+  }
+  function finish() {
+    batchPdfGenerating = false;
+    if (files.length) {
+      try {
+        if (files.length === 1 && window.AndroidBridge && AndroidBridge.sharePdf) {
+          AndroidBridge.sharePdf(files[0].name, files[0].base64);
+        } else if (window.AndroidBridge && AndroidBridge.sharePdfs) {
+          AndroidBridge.sharePdfs(JSON.stringify(files));
+        } else if (window.AndroidBridge && AndroidBridge.sharePdf) {
+          files.forEach(function (f) { AndroidBridge.sharePdf(f.name, f.base64); });
+        } else {
+          files.forEach(function (f, idx) {
+            setTimeout(function () {
+              var bin = atob(f.base64), bytes = new Uint8Array(bin.length);
+              for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              var a = document.createElement('a');
+              a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+              a.download = f.name; a.click();
+              setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+            }, idx * 350);
+          });
+        }
+      } catch (e) { failures.push('分享'); }
+    }
+    toast(files.length
+      ? '已生成 ' + files.length + ' 份 PDF' + (failures.length ? '，失败：' + failures.join('、') : '')
+      : 'PDF 生成失败：' + failures.join('、'));
+  }
+  step(0);
+}
+
+/* ---------- 我的页 ---------- */
+function viewMine() {
+  var name = state.nickname || '工友';
+  var ver = (window.AndroidBridge && AndroidBridge.getVersion) ? AndroidBridge.getVersion() : APP_VERSION;
+  var th = currentTheme();
+  return '<div class="mine-head"><div class="avatar">' + esc(name.slice(0, 1)) + '</div>'
+    + '<div><div class="mine-name">' + esc(name) + '</div>'
+    + '<div class="mine-sub">' + (state.role === 'leader' ? '班组长' : '工人') + ' · 本地记工，数据保存在本机</div></div></div>'
+    + '<div class="wrap">'
+    + '<div class="card" style="padding:4px 16px">'
+    +   '<button class="rowline" data-act="edit-nickname"><span>昵称</span><span class="gray">' + esc(name) + ' <span class="chev">›</span></span></button>'
+    +   '<button class="rowline" data-act="toggle-role"><span>身份</span><span class="gray">' + (state.role === 'leader' ? '班组长' : '工人') + '（点击切换） <span class="chev">›</span></span></button>'
+    +   '<button class="rowline" data-act="theme-open"><span>主题设置</span><span class="gray"><span class="theme-dot" style="background:' + th.primary + '"></span>' + esc(th.name) + ' <span class="chev">›</span></span></button>'
     +   '<button class="rowline" data-act="export-data"><span>导出备份</span><span class="chev">›</span></button>'
     +   '<button class="rowline" data-act="import-data"><span>导入备份</span><span class="chev">›</span></button>'
     +   '<button class="rowline" data-act="auto-backup-now"><span>自动备份<div class="sub">' + esc(autoBackupStatusText()) + '</div></span><span class="chev">›</span></button>'
@@ -663,4 +730,59 @@ function openProjectTable(pid, kind, isRestore) {
     +   '<div class="cell"><div class="lab">未结算</div><div class="val orange">' + money(sum.unsettled) + '</div></div>'
     + '</div>'
     + '<div class="tbl-note">汇总为该项目累计，不随下方类型筛选变化；点任意一行可修改或删除</div>'
-    + '<div class="tbl-chips">'
+    + '<div class="tbl-chips">' + chips + '</div>'
+    + '<div class="tbl"><div class="tbl-head"><span>日期</span><span>类型</span><span>明细</span><span class="amt-h">金额</span></div>'
+    + (rows || '<div class="empty">' + (kind ? '该类型暂无记录' : '暂无记录，点去记工添加') + '</div>')
+    + '</div><div style="height:16px"></div></div>';
+  $('#overlay').classList.add('show');
+  ui.overlay = 'proj-table';
+}
+function openDaySheet(ds) {
+  var cp = calProject();
+  var list = state.records.filter(function (r) { return r.date === ds && (!cp || r.projectId === cp.id); })
+    .sort(function (a, b) { return a.createdAt - b.createdAt; });
+  var p = ds.split('-');
+  var title = Number(p[1]) + '月' + Number(p[2]) + '日' + (ds === todayStr() ? ' · 今天' : '');
+  openSheet(sheetHead(title)
+    + '<div class="sh-body">'
+    + (list.length ? list.map(flowItemHtml).join('') : '<div class="empty" style="padding:22px">这天还没记工</div>')
+    + '</div>'
+    + '<div class="sh-foot" style="display:flex;gap:12px">'
+    + '<button class="btn-outline" style="flex:1" data-act="day-jie" data-date="' + ds + '">记借支/结算</button>'
+    + '<button class="btn-primary" style="flex:1;width:auto" data-act="day-record" data-date="' + ds + '">记工</button></div>');
+}
+/* ================= 事件 ================= */
+function bindPage() {
+  var f = $('#import-file');
+  if (f) f.addEventListener('change', onImportPick);
+}
+function onImportPick(ev) {
+  var file = ev.target.files && ev.target.files[0];
+  if (!file) return;
+  var reader = new FileReader();
+  reader.onload = function () {
+    try {
+      var s = JSON.parse(reader.result);
+      if (!s || !Array.isArray(s.projects) || !Array.isArray(s.records)) throw new Error('bad');
+      confirmSheet('导入备份', '将用备份里的 ' + s.projects.length + ' 个项目、' + s.records.length
+        + ' 条记录覆盖当前数据，确定导入？', '确定导入', function () {
+        applyImportedState(s, '导入成功');
+      });
+    } catch (e) { toast('备份文件不正确，导入失败'); }
+  };
+  reader.readAsText(file);
+}
+document.addEventListener('input', function (ev) {
+  if (form && /^f-/.test(ev.target.id || '')) refreshCalc();
+  if (ev.target.id === 'team-search') {
+    teamSearchQ = ev.target.value;
+    var now = new Date();
+    var ov = teamOverview(state.records, rosterNames(),
+      monthRange(now.getFullYear(), now.getMonth() + 1), todayStr());
+    var box = document.getElementById('team-worker-list');
+    if (box) box.innerHTML = teamWorkerCardsHtml(ov, teamSearchQ);
+  }
+  if (ev.target.id === 'batch-search' && batch) {
+    batch.q = ev.target.value;
+    var bb = document.getElementById('batch-worker-list');
+    if (bb) bb.innerHTML = batchWorkerListHtml();
