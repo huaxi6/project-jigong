@@ -396,4 +396,20 @@ ok(L.shouldPromptUpdate('1.0.21', L.parseGithubRelease(rel, 'android'),
   { version: '1.0.22', date: '2026-12-30' }, '2026-12-31'), '稍后次日再弹');
 eq(L.parseGithubRelease({ tag_name: 'nightly' }, 'android'), null, '非版本tag忽略');
 
+/* v1.0.22 全新安装预置项目名 + 老数据不改名 */
+eq(L.DEFAULT_PROJECT_NAME, '未命名', '全新安装预置项目名为未命名');
+eq(L.APP_VERSION, '1.0.22', '版本号1.0.22');
+const oldState = { role: 'leader', projects: [
+    { id: 'a', name: '银川1', type: 'team', workers: ['张师傅'] },
+    { id: 'b', name: '银川1', type: 'personal', workers: [] }],
+  records: [{ id: 'r1', projectId: 'a', date: '2026-12-31', kind: 'dian', amount: 500 }] };
+const migrated = L.normalizeState(JSON.parse(JSON.stringify(oldState)));
+eq(migrated.projects[0].name, '银川1', '老数据班组项目名不改');
+eq(migrated.projects[1].name, '银川1', '老数据工人项目名不改');
+eq(migrated.records.length, 1, '老数据记录保留');
+eq(migrated.records[0].amount, 500, '老数据记录金额不动');
+ok(L.shouldPromptUpdate('1.0.21', L.parseGithubRelease(
+  { tag_name: 'v1.0.22', assets: rel.assets }, 'android'), null, '2026-12-31'),
+  'v1.0.21收到v1.0.22弹窗');
+
 console.log(`逻辑测试全部通过：${n} 条断言`);

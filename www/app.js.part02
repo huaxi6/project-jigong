@@ -1,4 +1,112 @@
-: 200, align: 'center' });
+var LUNAR_DAYS = ['', '初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十',
+  '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十',
+  '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
+var LUNAR_MONTHS = { '一月': '正月', '十一月': '冬月', '十二月': '腊月' };
+function lunarText(d) {
+  if (!lunarDayFmt) return '';
+  try {
+    var day = parseInt(lunarDayFmt.format(d), 10);
+    if (day === 1) {
+      var m = lunarMonthFmt.format(d).replace(/^闰/, '闰');
+      return LUNAR_MONTHS[m] || m;
+    }
+    return LUNAR_DAYS[day] || '';
+  } catch (e) { return ''; }
+}
+function copyText(text, okMsg) {
+  function done() { toast(okMsg || '已复制'); }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(); });
+  } else fallbackCopy();
+  function fallbackCopy() {
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) { toast('复制失败'); }
+    document.body.removeChild(ta);
+  }
+}
+
+/* ================= PDF 工资表 =================
+   canvas 按 A4 150dpi 绘制（中文用系统字体）→ JPEG 页 → buildPdfFromJpegs 封装
+   → 原生桥存「下载」文件夹并弹系统分享；浏览器里则直接下载。 */
+function sanitizeFilename(name) {
+  return String(name || '').replace(/[\\/:*?"<>|]/g, '').trim() || '记工';
+}
+/* showWage=true 显示工资版；false 隐藏工资版（无工资列、备注抹金额）。文件名不带显示/隐藏后缀，只留项目+月份/范围 */
+function finishReport(base, showWage) {
+  showWage = showWage !== false;
+  base.showWage = showWage;
+  base.summary = pdfSummary(base.totals);
+  if (!showWage) {
+    base.rows = base.rows.map(function (r) {
+      var c = {};
+      Object.keys(r).forEach(function (k) { c[k] = r[k]; });
+      c.notes = (r.notesHidden || []).slice();
+      return c;
+    });
+  }
+  return base;
+}
+function buildCalendarReport(showWage) {
+  var y = ui.calY, m = ui.calM, range = monthRange(y, m), cp = calProject();
+  var opt = { range: range, projectId: cp ? cp.id : null, fillDays: true };
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  return finishReport({
+    subtitle: ['项目：' + (cp ? cp.name : '全部项目'), '月份：' + y + '年' + m + '月',
+      '生成日期：' + todayStr()].join('　·　'),
+    rows: rows, totals: t, showProject: !cp,
+    filename: sanitizeFilename((cp ? cp.name : '全部项目') + '-' + y + '年' + m + '月') + '.pdf'
+  }, showWage);
+}
+function buildStatsReport(showWage) {
+  var range = presetRange(ui.statsPreset, new Date());
+  var sp = ui.statsProjId ? projById(ui.statsProjId) : null;
+  var opt = {
+    range: range, kind: ui.statsKind || null,
+    projectType: ui.statsProjType || null, projectId: sp ? sp.id : null, fillDays: false
+  };
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  var presetLab = { month: '本月', lastMonth: '上月', year: '今年', all: '全部时间' }[ui.statsPreset] || '本月';
+  var projLab = sp ? sp.name : (ui.statsProjType === 'team' ? '班组记工'
+    : ui.statsProjType === 'personal' ? '个人记工' : '全部项目');
+  var rangeLab = range ? range[0] + ' 至 ' + range[1] : '全部时间';
+  return finishReport({
+    subtitle: ['项目：' + projLab, '类型：' + (ui.statsKind ? KIND_LABEL[ui.statsKind] : '全部'),
+      '范围：' + presetLab + '（' + rangeLab + '）', '生成日期：' + todayStr()].join('　·　'),
+    rows: rows, totals: t, showProject: !sp,
+    filename: sanitizeFilename(projLab + '-' + (range ? range[0] + '至' + range[1] : '全部时间')
+      + (ui.statsKind ? '-' + KIND_LABEL[ui.statsKind] : '')) + '.pdf'
+  }, showWage);
+}
+
+/* 工人日历页 PDF：只含该工人该项目当月，头部注明项目与员工姓名，
+   文件名「项目名-员工姓名-2026年12月.pdf」 */
+function buildWorkerReportFor(showWage, projectId, name, y, m) {
+  var proj = projById(projectId);
+  var range = monthRange(y, m);
+  var opt = { range: range, projectId: projectId, worker: name, fillDays: true };
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  return finishReport({
+    subtitle: ['项目：' + (proj ? proj.name : '') + ' · ' + name, '月份：' + y + '年' + m + '月',
+      '生成日期：' + todayStr()].join('　·　'),
+    rows: rows, totals: t, showProject: false,
+    filename: sanitizeFilename((proj ? proj.name : '项目') + '-' + name + '-' + y + '年' + m + '月') + '.pdf'
+  }, showWage);
+}
+function buildWorkerReport(showWage) {
+  return buildWorkerReportFor(showWage, workerCal.projectId, workerCal.name, workerCal.y, workerCal.m);
+}
+
+var PDF_W = 1240, PDF_H = 1754, PDF_M = 72; /* A4 @150dpi */
+function pdfColumns(showProject, showWage) {
+  var cols = [{ key: 'date', label: '日期', w: showWage ? 238 : 262 }];
+  if (showProject) cols.push({ key: 'project', label: '项目', w: showWage ? 168 : 190 });
+  cols.push({ key: 'gong', label: '上班(个工)', w: showWage ? 138 : 190, align: 'center' });
+  cols.push({ key: 'ot', label: '加班(小时)', w: showWage ? 148 : 200, align: 'center' });
   if (showWage) cols.push({ key: 'wage', label: '当日工资(元)', w: 178, align: 'right' });
   var used = cols.reduce(function (a, c) { return a + c.w; }, 0);
   cols.push({ key: 'note', label: '备注 / 其他', w: PDF_W - PDF_M * 2 - used });
@@ -651,145 +759,3 @@ function viewProjects() {
     +   '<button data-act="proj-tab" data-v="team" class="' + (ui.projTab === 'team' ? 'on' : '') + '">参与的班组</button>'
     + '</div>'
     + '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px 2px">'
-    +   '<span style="font-size:15.5px">最多可创建' + MAX_PROJECTS + '个项目（已建' + state.projects.length + '个）</span>'
-    +   '<button class="link-btn" data-act="sort-menu">排序</button></div>'
-    + '<div class="wrap">' + (cards || '<div class="empty">' + (ui.projTab === 'team'
-        ? '还没有班组项目<br>点右上「新建项目」，类型选「班组记工」即可添加工人名单'
-        : '还没有项目，点右上「新建项目」') + '</div>') + '</div>';
-}
-
-/* ---------- 班组总览（v1.0.16 方案一，班组长模式项目页） ---------- */
-var AVA_COLORS = ['#118bff', '#0b9448', '#f57c00', '#7c4dff', '#ec407a', '#07879b', '#e5484d', '#5b7c99'];
-/* 工人搜索：按姓名/工种备注模糊匹配（总览/批量记工/批量PDF 共用） */
-var teamSearchQ = '';
-function workerMatch(name, q) {
-  q = String(q || '').trim().toLowerCase();
-  if (!q) return true;
-  return name.toLowerCase().indexOf(q) >= 0
-    || workerNote(name).toLowerCase().indexOf(q) >= 0;
-}
-function filteredWorkerNames(q) {
-  return rosterNames().filter(function (n) { return workerMatch(n, q); });
-}
-function searchBoxHtml(id, q) {
-  return '<div class="search-box"><span class="search-ic">🔍</span>'
-    + '<input id="' + id + '" type="search" placeholder="搜索工人姓名" value="' + esc(q || '')
-    + '" autocomplete="off"></div>';
-}
-function todayBadge(today) {
-  if (today === 'work') return '<span class="today-badge work">今日上班</span>';
-  if (today === 'rest') return '<span class="today-badge rest">今日休息</span>';
-  return '<span class="today-badge none">今日未记</span>';
-}
-function teamWorkerCardsHtml(ov, q) {
-  var list = ov.workers.map(function (w, i) { return { w: w, i: i }; })
-    .filter(function (x) { return workerMatch(x.w.name, q); });
-  if (!list.length) return ov.workers.length
-    ? '<div class="card empty" style="padding:26px 20px">没找到这个工人</div>' : '';
-  return list.map(function (x) { var w = x.w, i = x.i;
-
-    var note = workerNote(w.name);
-    var projCount = workerProjects(w.name).length;
-    var sub = '本月 ' + fmtNum(w.monthGong) + ' 个工 · 加班 ' + fmtNum(w.monthOt) + ' 小时'
-      + (projCount > 1 ? ' · ' + projCount + '个项目' : '')
-      + (note ? ' · ' + note : '');
-    return '<div class="worker-card" data-act="team-worker-detail" data-name="' + esc(w.name) + '">'
-      + '<div class="worker-ava" style="background:' + AVA_COLORS[i % AVA_COLORS.length] + '">'
-      +   esc(w.name.slice(0, 1)) + '</div>'
-      + '<div class="worker-mid"><div class="worker-name-row"><span class="worker-name">' + esc(w.name) + '</span>'
-      +   todayBadge(w.today) + '</div>'
-      +   '<div class="worker-sub">' + esc(sub) + '</div></div>'
-      + '<div class="worker-unsettled"><div class="v">¥' + money(w.unsettled) + '</div>'
-      +   '<div class="k">未结算</div></div>'
-      + '<button class="worker-record-btn" data-act="team-worker-record" data-name="' + esc(w.name) + '">记工</button>'
-      + '</div>';
-    }).join('');
-}
-function viewTeamOverview() {
-  var now = new Date();
-  var range = monthRange(now.getFullYear(), now.getMonth() + 1);
-  var names = rosterNames();
-  var ov = teamOverview(state.records, names, range, todayStr());
-  var t = ov.totals;
-  var cards = teamWorkerCardsHtml(ov, teamSearchQ);
-  var projCards = sortedProjects(state.projects).map(projectCardHtml).join('');
-  return '<div class="topbar">'
-    + '<div class="side" style="min-width:118px"><button class="role-switch" data-act="toggle-role">'
-    +   '<span class="swap">⇄</span><span><span class="r1">我是班组长</span><br>'
-    +   '<span class="r2">点击切换为工人</span></span></button></div>'
-    + '<div class="title">班组管理</div>'
-    + '<div class="side right"><button class="link-btn" data-act="new-project">新建项目</button></div></div>'
-    + '<div class="wrap">'
-    + '<div class="team-card"><div class="lab">' + (now.getMonth() + 1) + '月班组总工钱 '
-    +   '<button class="eye-btn" style="color:#fff" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div>'
-    +   '<div class="amt">¥' + money(t.monthWage) + '</div>'
-    +   '<div class="team-stats">'
-    +     '<div><div class="v">' + fmtNum(t.monthGong) + ' 个工</div><div class="k">总上班</div></div>'
-    +     '<div><div class="v">' + fmtNum(t.monthOt) + ' 小时</div><div class="k">总加班</div></div>'
-    +     '<div><div class="v">¥' + money(t.unsettled) + '</div><div class="k">未结算</div></div>'
-    +     '<div><div class="v">' + t.count + ' 人</div><div class="k">班组工人</div></div>'
-    +   '</div></div>'
-    + '<div class="team-sec-head"><span class="t">我的工人</span>'
-    +   '<button class="link-btn" data-act="team-worker-add">＋ 添加工人</button></div>'
-    + (names.length ? searchBoxHtml('team-search', teamSearchQ) : '')
-    + '<div id="team-worker-list">'
-    + (cards || '<div class="card empty" style="padding:34px 20px">还没有工人<br>'
-        + '点右上「添加工人」，把班组的人加进来<br>之后就能批量记工、看每人未结算</div>')
-    + '</div>'
-    + '<div class="batch-row">'
-    +   '<button class="btn-primary batch-btn" data-act="batch-open"'
-    +     (names.length ? '' : ' disabled') + '>批量记工</button>'
-    +   '<button class="btn-outline batch-btn batch-pdf-btn" data-act="batch-pdf-open"'
-    +     (names.length ? '' : ' disabled') + '>批量生成 PDF</button>'
-    + '</div>'
-    + (names.length ? '' : '<div class="gray" style="text-align:center;font-size:13.5px;margin:-8px 0 14px">先添加工人，才能批量记工 / 批量生成 PDF</div>')
-    + '<div class="team-sec-head"><span class="t">班组项目</span>'
-    +   '<button class="link-btn" data-act="new-project">＋ 新建项目</button></div>'
-    + (projCards || '<div class="empty">还没有项目，点「新建项目」</div>')
-    + '</div>';
-}
-/* 工人日历页（v1.0.17，v1.0.19 去掉右上角分享）：班组总览点工人卡「记工」打开，二级页。
-   顶部只留月份切换，其下显示「项目名 · 员工姓名」+班组徽标，单人 PDF 走批量生成勾选一人，
-   多项目可切换；蓝卡与日历标记只算该工人该项目，规则与主日历一致。 */
-function openWorkerCalendar(name, projectId, isRestore, y, m) {
-  var now = new Date();
-  var pid = (projectId && projById(projectId)) ? projectId : workerDefaultProjectId(name);
-  if (!pid) { toast('先新建一个项目'); return; }
-  workerCal = { name: name, projectId: pid,
-    y: y || now.getFullYear(), m: m || (now.getMonth() + 1) };
-  if (isRestore) currentScreen = { type: 'worker-cal', name: name, projectId: pid, y: workerCal.y, m: workerCal.m };
-  else pushScreen({ type: 'worker-cal', name: name, projectId: pid, y: workerCal.y, m: workerCal.m });
-  renderWorkerCalendar();
-}
-function renderWorkerCalendar() {
-  var wc = workerCal, proj = projById(wc.projectId);
-  if (!proj) { popOverlay(); return; }
-  var y = wc.y, m = wc.m, today = new Date(), range = monthRange(y, m);
-  var sum = summarize(state.records, state.projects,
-    { range: range, projectId: wc.projectId, worker: wc.name });
-  var gong = round2(sum.dian.gong + sum.bao.gong), ot = round2(sum.dian.ot + sum.bao.ot);
-  var marks = calDayMarks(state.records, range, wc.projectId, wc.name);
-  var lead = (new Date(y, m - 1, 1).getDay() + 6) % 7;
-  var days = new Date(y, m, 0).getDate(), cells = '';
-  for (var i = 0; i < lead; i++) cells += '<div></div>';
-  for (var d = 1; d <= days; d++) {
-    var dt = new Date(y, m - 1, d), ds = dateStr(dt), isToday = ds === todayStr();
-    var mk = marks[ds] || { amt: 0, rest: false, ot: 0, jie: false };
-    var line1 = mk.amt ? '<span class="mark">¥' + money(mk.amt) + '</span>'
-      : mk.rest ? '<span class="mark rest">休</span>' : '<span class="mark"></span>';
-    var line2;
-    if (mk.ot > 0 && mk.amt && mk.rest)
-      line2 = '<span class="mark ot combo"><span class="rest-word">休</span>' + otLabel(mk.ot) + '</span>';
-    else if (mk.ot > 0)
-      line2 = '<span class="mark ot' + (String(mk.ot).indexOf('.') >= 0 ? ' small' : '') + '">' + otLabel(mk.ot) + '</span>';
-    else if (mk.amt && mk.rest) line2 = '<span class="mark rest">休</span>';
-    else line2 = '<span class="mark ot"></span>';
-    cells += '<button class="cal-day' + (isToday ? ' today' : '') + '" data-act="wcal-day" data-date="' + ds + '">'
-      + (mk.jie ? '<span class="jie-dot" title="借支"></span>' : '')
-      + '<span class="d">' + (isToday ? '今' : d) + '</span>'
-      + '<span class="lunar">' + lunarText(dt) + '</span>'
-      + line1 + line2 + '</button>';
-  }
-  var isCurMonth = (y === today.getFullYear() && m === today.getMonth() + 1);
-  var multi = workerProjects(wc.name).length > 1;
-  $

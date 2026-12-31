@@ -519,22 +519,48 @@ public class MainActivity extends Activity {
             fileCallback.onReceiveValue(result);
             fileCallback = null;
         }
-        if (requestCode == REQ_BACKUP_DIR && resultCode == RESULT_OK
-                && data != null && data.getData() != null) {
+        if (requestCode == REQ_BACKUP_DIR) {
+            if (resultCode != RESULT_OK) {
+                // 用户取消/没点「使用此文件夹」：明确提示，不静默像没选中
+                toast("已取消选择备份文件夹");
+                return;
+            }
+            if (data == null || data.getData() == null) {
+                reportBackupDirPickFailed("没选上文件夹，请进入要选的文件夹后点底部「使用此文件夹」，再点「允许」");
+                return;
+            }
             Uri treeUri = data.getData();
             try {
-                // 持久化授权：重启/覆盖更新后仍可读写所选文件夹
-                getContentResolver().takePersistableUriPermission(treeUri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                // 持久化授权：只取系统实际授予的读写标志（小米等机型上
+                // 硬取未授予标志会抛 SecurityException 导致授权没存上）
+                int takeFlags = data.getFlags()
+                        & (Intent.FLAG_GRANT_READ_URI_PERMISSION
                                 | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            } catch (Throwable ignored) {}
+                if (takeFlags == 0) {
+                    takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                }
+                getContentResolver().takePersistableUriPermission(treeUri, takeFlags);
+            } catch (Throwable e) {
+                reportBackupDirPickFailed("这个文件夹授权没保存成功，请选手机存储里的子文件夹再试");
+                return;
+            }
             final String uriStr = treeUri.toString();
             final String name = treeDisplayName(treeUri);
-            if (webView != null) webView.evaluateJavascript(
+            if (webView != null) webView.post(() -> webView.evaluateJavascript(
                     "window.__backupDirPicked && window.__backupDirPicked("
                             + JSONObject.quote(uriStr) + "," + JSONObject.quote(name) + ")",
-                    null);
+                    null));
         }
+    }
+
+    /** 选备份文件夹失败：回 JS 弹窗提示 + 原生 toast，双保险不静默。 */
+    private void reportBackupDirPickFailed(final String message) {
+        toast(message);
+        if (webView != null) webView.post(() -> webView.evaluateJavascript(
+                "window.__backupDirPickFailed && window.__backupDirPickFailed("
+                        + JSONObject.quote(message) + ")",
+                null));
     }
 
     /** SAF 目录显示名：查 DISPLAY_NAME，失败时从 documentId 末段猜。 */
@@ -695,7 +721,10 @@ public class MainActivity extends Activity {
 
     /** 历史版本更新日志（每次发布新版时在本列表顶部追加一条）。 */
     private static final String CHANGELOG_HISTORY =
-                        "v1.0.21（2026-12-31）\n"
+                        "v1.0.22（2026-12-31）\n"
+            + "【修复】全新安装预置项目名改为「未命名」（已有数据不改名、记录不动）\n"
+            + "【修复】自定义备份文件夹选不中：安卓/iOS 选择步骤写明，授权保存修复，失败明确提示\n"
+            + "\nv1.0.21（2026-12-31）\n"
             + "【新增】GitHub 自动更新：打开 app 自动检查新版本并弹窗，点立即更新下载覆盖安装，不再需要粘贴更新源\n"
             + "【新增】自动备份可自定义选择文件夹路径（我的页「备份文件夹」），不再只能存下载文件夹\n"
             + "【新增】iOS 版（IPA）：苹果手机可用全能签签名安装，功能与安卓一致\n"
@@ -1122,6 +1151,17 @@ public class MainActivity extends Activity {
                             | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                             | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                             | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                    // 初始定位到 Documents：根目录/「下载」本身系统不让选，
+                    // 落在可选区域减少「选不中」；用户进入子文件夹后需点
+                    // 底部「使用此文件夹」再点「允许」（弹窗里已写明步骤）。
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        try {
+                            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                                    DocumentsContract.buildDocumentUri(
+                                            "com.android.externalstorage.documents",
+                                            "primary:Documents"));
+                        } catch (Throwable ignored) {}
+                    }
                     startActivityForResult(intent, REQ_BACKUP_DIR);
                 } catch (Throwable e) {
                     toast("打开文件夹选择器失败");

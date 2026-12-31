@@ -62,7 +62,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
     await page.waitForTimeout(250);
   }
 
-  /* 1 日历页（首启预置银川1，本月0） */
+  /* 1 日历页（首启预置未命名，本月0） */
   ok((await text('#page')).includes('本月工钱'), '日历页有本月工钱卡');
   ok((await text('#page')).includes('本月还未记工'), '空状态提示');
   ok((await text('.cal-proj-btn')).includes('全部项目'), '日历项目选择器默认全部项目');
@@ -94,7 +94,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.click('[data-act="tab"][data-tab="projects"]');
   await page.waitForTimeout(200);
   const pj = await text('#page');
-  ok(pj.includes('银川1') && pj.includes('个人记工') && pj.includes('最多可创建50个项目'), '项目页含预置银川1');
+  ok(pj.includes('未命名') && !pj.includes('银川1') && pj.includes('个人记工') && pj.includes('最多可创建50个项目'), '项目页含预置未命名');
   ok(pj.includes('我是工人'), '工人身份切换入口');
   await shot('04-projects');
 
@@ -150,7 +150,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(200);
   const mine = await text('#page');
-  ok(mine.includes('检查更新') && mine.includes('导出备份') && mine.includes('v1.0.21'), '我的页含更新/备份/版本');
+  ok(mine.includes('检查更新') && mine.includes('导出备份') && mine.includes('v1.0.22'), '我的页含更新/备份/版本');
   await shot('10-mine');
 
   /* 数据持久化：刷新后仍在 */
@@ -243,11 +243,11 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
     const m = document.querySelector('.cal-day.today .mark');
     return m ? m.textContent : '';
   });
-  /* 当前：银川1 今天点工750（1工+加班3h）+借支500。打开选择 sheet 新建项目B */
+  /* 当前：未命名 今天点工750（1工+加班3h）+借支500。打开选择 sheet 新建项目B */
   await page.click('[data-act="cal-proj"]');
   await page.waitForTimeout(200);
-  ok((await text('#sheet')).includes('全部项目') && (await text('#sheet')).includes('银川1')
-     && (await text('#sheet')).includes('新建项目'), '项目选择sheet含全部/银川1/新建入口');
+  ok((await text('#sheet')).includes('全部项目') && (await text('#sheet')).includes('未命名')
+     && (await text('#sheet')).includes('新建项目'), '项目选择sheet含全部/未命名/新建入口');
   await shot('14-cal-project-sheet');
   await page.click('[data-act="cal-new-project"]');
   await page.waitForTimeout(200);
@@ -259,7 +259,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   /* 给项目B记工：点今天，表单默认项目B，1工+加班6h=1000 */
   await page.click('.cal-day.today');
   await page.waitForTimeout(200);
-  ok((await text('#sheet')).includes('这天还没记工'), '项目B当天记录为空（不串银川1）');
+  ok((await text('#sheet')).includes('这天还没记工'), '项目B当天记录为空（不串未命名）');
   await page.click('[data-act="day-record"]');
   await page.waitForTimeout(200);
   ok((await text('#overlay')).includes('项目B'), '记工表单默认带入项目B');
@@ -272,18 +272,18 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   ok(bc.includes('1000') && bc.includes('上班 1') && bc.includes('加班 6'), '项目B蓝卡1000/1工/加班6: ' + bc.replace(/\n/g, ' '));
   ok((await todayMark()).includes('1000'), '项目B日期标记¥1000');
   await shot('15-cal-project-b');
-  /* 切银川1：只算银川1 */
+  /* 切未命名：只算未命名 */
   await page.click('[data-act="cal-proj"]');
-  await page.locator('#sheet .menu-item', { hasText: '银川1' }).click();
+  await page.locator('#sheet .menu-item', { hasText: '未命名' }).click();
   await page.waitForTimeout(250);
   bc = await blueCard();
-  ok((await selector()).includes('银川1') && bc.includes('750') && bc.includes('加班 3'), '切银川1蓝卡750/加班3');
-  ok((await todayMark()).includes('750'), '银川1日期标记¥750');
+  ok((await selector()).includes('未命名') && bc.includes('750') && bc.includes('加班 3'), '切未命名蓝卡750/加班3');
+  ok((await todayMark()).includes('750'), '未命名日期标记¥750');
   await page.click('.cal-day.today');
   await page.waitForTimeout(200);
   let dayTxt = await text('#sheet');
-  ok(dayTxt.includes('银川1') && !dayTxt.includes('项目B'), '银川1当天记录只显示银川1');
-  ok(await page.evaluate(() => document.querySelectorAll('#sheet .flow-item').length) === 2, '银川1当天2条（记工+借支）');
+  ok(dayTxt.includes('未命名') && !dayTxt.includes('项目B'), '未命名当天记录只显示未命名');
+  ok(await page.evaluate(() => document.querySelectorAll('#sheet .flow-item').length) === 2, '未命名当天2条（记工+借支）');
   ok(await back() === true, '返回关当天记录sheet');
   /* 切全部项目：合计 */
   await page.click('[data-act="cal-proj"]');
@@ -295,7 +295,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.click('.cal-day.today');
   await page.waitForTimeout(200);
   dayTxt = await text('#sheet');
-  ok(dayTxt.includes('银川1') && dayTxt.includes('项目B'), '全部项目当天记录标注项目名');
+  ok(dayTxt.includes('未命名') && dayTxt.includes('项目B'), '全部项目当天记录标注项目名');
   ok(await page.evaluate(() => document.querySelectorAll('#sheet .flow-item').length) === 3, '全部项目当天3条');
   await back(); await page.waitForTimeout(150);
   /* 切项目B后刷新：选择持久化 + 金额隐藏保持 */
@@ -363,11 +363,11 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.click('[data-act="tab"][data-tab="calendar"]');
   await page.waitForTimeout(250);
   ok((await selector()).includes('全部项目'), '删选中项目后回退全部项目');
-  ok((await blueCard()).includes('750'), '回退后蓝卡只剩银川1的750');
+  ok((await blueCard()).includes('750'), '回退后蓝卡只剩未命名的750');
 
 
   /* 10 项目卡片点名称/箭头 -> 记工表格（不进设置）；设置走左下按钮 */
-  /* 当前只有银川1（点工750+借支500）。先建项目C并记500，验证表格不串项目 */
+  /* 当前只有未命名（点工750+借支500）。先建项目C并记500，验证表格不串项目 */
   await page.click('[data-act="tab"][data-tab="projects"]');
   await page.waitForTimeout(200);
   await page.click('[data-act="new-project"]');
@@ -382,13 +382,13 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.waitForTimeout(300);
   ok((await activeTab()) === 'projects', '保存后回项目页');
   await shot('17-projects-two');
-  /* 点银川1卡片上部 -> 表格 */
-  await page.locator('.card', { hasText: '银川1' }).locator('[data-act="proj-table"]').click();
+  /* 点未命名卡片上部 -> 表格 */
+  await page.locator('.card', { hasText: '未命名' }).locator('[data-act="proj-table"]').click();
   await page.waitForTimeout(250);
   let tbl = await text('#overlay');
-  ok(tbl.includes('银川1') && tbl.includes('累计工钱') && !tbl.includes('项目设置'), '点卡片上部进记工表格、不进设置');
+  ok(tbl.includes('未命名') && tbl.includes('累计工钱') && !tbl.includes('项目设置'), '点卡片上部进记工表格、不进设置');
   ok(tbl.includes('750') && tbl.includes('未结算') && tbl.includes('250'), '表格汇总工钱750/未结算250');
-  ok(!tbl.includes('项目C'), '表格只含银川1、不串项目C');
+  ok(!tbl.includes('项目C'), '表格只含未命名、不串项目C');
   ok(await page.evaluate(() => document.querySelectorAll('.tbl-row').length) === 2, '表格2行（点工+借支）');
   ok(tbl.includes('上班1个工') && tbl.includes('加班3小时') && tbl.includes('生活费'), '表格明细含个工加班/借支分类');
   await shot('18-project-table');
@@ -418,7 +418,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.waitForTimeout(200);
   ok(!(await overlayShown()) && (await activeTab()) === 'projects', '退回项目管理页');
   /* 左下设置按钮仍进项目设置 */
-  await page.locator('.card', { hasText: '银川1' }).locator('[data-act="proj-settings"]').first().click();
+  await page.locator('.card', { hasText: '未命名' }).locator('[data-act="proj-settings"]').first().click();
   await page.waitForTimeout(250);
   ok((await text('#overlay')).includes('项目设置'), '点设置按钮进项目设置');
   ok(await back() === true, '返回已处理（退项目设置）');
@@ -485,7 +485,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
     ok(g < 3, '滑动高亮对齐选中项 ' + t + ' 偏差' + g.toFixed(1));
   }
   /* 二级页不被底栏遮挡：记工表单保存按钮完整可见、底栏被浮层盖住 */
-  await page.locator('.card', { hasText: '银川1' }).locator('[data-act="proj-record"]').click();
+  await page.locator('.card', { hasText: '未命名' }).locator('[data-act="proj-record"]').click();
   await page.waitForTimeout(300);
   const cover = await page.evaluate(() => {
     const save = document.querySelector('#overlay [data-act="form-save"]').getBoundingClientRect();
@@ -690,79 +690,3 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
       cols: window.__jigongPdf.pdfColumns(report.showProject, true).map(c => c.key),
       hiddenFilename: hidden.filename, hiddenShowWage: hidden.showWage,
       hiddenCols: window.__jigongPdf.pdfColumns(hidden.showProject, false).map(c => c.key),
-      hiddenNotes: hidden.rows.map(r => r.notes.join('；')).join('|'),
-      restRow: report.rows[3], hiddenRestRow: hidden.rows[3],
-      allNotes: report.rows.map(r => r.notes.join('；')).join('|'),
-      hiddenSummary: hidden.summary, hiddenSubtitle: hidden.subtitle,
-      imgs: window.__jigongPdf.drawReportPages(report).map(cv => cv.toDataURL('image/png')),
-      hiddenImgs: window.__jigongPdf.drawReportPages(hidden).map(cv => cv.toDataURL('image/png'))
-    };
-  });
-  eq(pageImgs.rows, new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate(), 'PDF全月逐日行数');
-  function eq(a, b, msg) { assert.strictEqual(a, b, msg); checks++; console.log('  ok -', msg); }
-  eq(pageImgs.totals.wage, 1660, 'PDF合计工资=525+260+350+525');
-  eq(pageImgs.totals.gong, 3, 'PDF合计上班3个工');
-  eq(pageImgs.totals.ot, 6, 'PDF合计加班6小时');
-  ok(!pageImgs.title, 'PDF无大标题');
-  ok(!pageImgs.subtitle.includes('张三') && !pageImgs.subtitle.includes('姓名'), 'PDF副信息无姓名');
-  ok(pageImgs.subtitle.includes('项目：测试') && pageImgs.subtitle.includes('生成日期'), 'PDF副信息保留项目/月份/生成日期');
-  eq(pageImgs.summary.length, 2, 'PDF汇总只剩两项');
-  ok(pageImgs.summary[0][0] === '上班总个工' && pageImgs.summary[1][0] === '加班总小时', 'PDF汇总为个工+加班');
-  ok(!JSON.stringify(pageImgs.summary).includes('¥'), 'PDF汇总无金额');
-  ok(pageImgs.cols.includes('wage'), '显示版有当日工资列');
-  eq(pageImgs.hiddenShowWage, false, '隐藏版showWage=false');
-  ok(!pageImgs.hiddenCols.includes('wage'), '隐藏版无当日工资列');
-  ok(/^测试-\d{4}年\d{1,2}月\.pdf$/.test(pageImgs.hiddenFilename) && !/显示|隐藏|工资|工地记工|项目记工/.test(pageImgs.hiddenFilename), '隐藏版文件名只含项目月份无后缀: ' + pageImgs.hiddenFilename);
-  eq(pageImgs.hiddenFilename, pageImgs.filename, '显示/隐藏两版文件名相同（均无后缀）');
-  ok(!pageImgs.hiddenNotes.includes('¥') && !/\d+(\.\d+)?\s*元/.test(pageImgs.hiddenNotes), '隐藏版备注无金额');
-  ok(pageImgs.hiddenNotes.includes('工量 砌砖 10㎡'), '隐藏版备注保留工量数量');
-  ok(!pageImgs.hiddenNotes.includes('借支') && !pageImgs.allNotes.includes('借支'), '显示/隐藏版PDF备注均无借支字样');
-  ok(pageImgs.restRow.rest && !pageImgs.restRow.hasWork, 'PDF休息日行rest无上班（上班列显示休）');
-  ok(!pageImgs.allNotes.includes('天气不好') && !pageImgs.hiddenNotes.includes('天气不好'), 'PDF显示/隐藏版均不写休息原因');
-  ok(pageImgs.hiddenRestRow.rest, '隐藏版PDF休息日同样休');
-  pageImgs.imgs.forEach((url, i) => {
-    fs.writeFileSync(path.join(DIR, 'screenshot-2' + (2 + i) + '-pdf-show-page' + (i + 1) + '.png'),
-      Buffer.from(url.split(',')[1], 'base64'));
-  });
-  pageImgs.hiddenImgs.forEach((url, i) => {
-    fs.writeFileSync(path.join(DIR, 'screenshot-2' + (5 + i) + '-pdf-hide-page' + (i + 1) + '.png'),
-      Buffer.from(url.split(',')[1], 'base64'));
-  });
-  console.log('样例PDF已保存，显示版渲染图 screenshot-22/23，隐藏版 screenshot-25/26');
-  /* 统计页分享同样生成 PDF */
-  await page.evaluate(() => { window.__pdfShare = null; });
-  await page.click('[data-act="tab"][data-tab="stats"]');
-  await page.waitForTimeout(300);
-  await page.click('[data-act="share-stats"]');
-  await page.waitForTimeout(350);
-  ok((await text('#sheet')).includes('隐藏工资生成'), '统计分享也弹选择sheet');
-  await page.click('[data-act="pdf-gen"][data-v="show"]');
-  await page.waitForTimeout(900);
-  const statsPdf = await page.evaluate(() => window.__pdfShare);
-  ok(!!statsPdf && /^全部项目-\d{4}-\d{2}-\d{2}至\d{4}-\d{2}-\d{2}\.pdf$/.test(statsPdf.name) && !/显示|隐藏|工资|工地记工|项目记工/.test(statsPdf.name), '统计版PDF文件名只含项目范围无后缀: ' + (statsPdf && statsPdf.name));
-  ok(Buffer.from(statsPdf.b64, 'base64').subarray(0, 4).toString() === '%PDF', '统计PDF文件头正确');
-  const statsNotes = await page.evaluate(() => [true, false].map(w =>
-    window.__jigongPdf.buildStatsReport(w).rows.map(r => r.notes.join('；')).join('|')));
-  ok(!statsNotes[0].includes('借支') && !statsNotes[1].includes('借支'), '统计版PDF显示/隐藏备注均无借支字样');
-  /* 金额隐藏时默认推荐隐藏工资，选隐藏生成无金额PDF */
-  await page.click('[data-act="tab"][data-tab="calendar"]');
-  await page.waitForTimeout(300);
-  await page.click('[data-act="toggle-eye"]');
-  await page.waitForTimeout(200);
-  await page.evaluate(() => { window.__pdfShare = null; });
-  await page.click('[data-act="share-month"]');
-  await page.waitForTimeout(300);
-  ok((await text('#sheet')).includes('隐藏工资生成'), '金额隐藏时仍弹选择sheet');
-  ok(await page.evaluate(() => document.querySelector('[data-act="pdf-gen"][data-v="hide"]').classList.contains('on')),
-    '金额隐藏时默认高亮隐藏工资生成');
-  ok(!(await page.evaluate(() => window.__pdfShare)), '选择前不生成PDF');
-  await page.click('[data-act="pdf-gen"][data-v="hide"]');
-  await page.waitForTimeout(900);
-  const hiddenShare = await page.evaluate(() => window.__pdfShare);
-  ok(!!hiddenShare, '选隐藏工资生成PDF');
-  ok(/^测试-\d{4}年\d{1,2}月\.pdf$/.test(hiddenShare.name) && !/显示|隐藏|工资|工地记工|项目记工/.test(hiddenShare.name), '隐藏版PDF文件名无显示隐藏后缀: ' + hiddenShare.name);
-  const hiddenBuf = Buffer.from(hiddenShare.b64, 'base64');
-  ok(hiddenBuf.subarray(0, 4).toString() === '%PDF' && hiddenBuf.length > 50000, '隐藏版PDF文件有效');
-  fs.writeFileSync(path.join(DIR, '样例-' + hiddenShare.name), hiddenBuf);
-  /* 记住上次选择：再开sheet默认高亮隐藏 */
-  await page.evaluate(() => { window.__pdfShare = null; })

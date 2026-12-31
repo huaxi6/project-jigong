@@ -1,5 +1,5 @@
 'use strict';
-/* 项目记工 v1.0.21：本地单机记工（日历/统计/项目/我的 + 记工/借支结算）。
+/* 项目记工 v1.0.22：本地单机记工（日历/统计/项目/我的 + 记工/借支结算）。
    数据存 localStorage，覆盖更新保留。核心计算函数在文件前部，可被 node 测试直接 require。 */
 
 /* ================= 核心逻辑（纯函数） ================= */
@@ -54,6 +54,8 @@ function defaultStd(kind) {
     ? { hours: 8, price: 260, otHours: 6, otMode: 'gong', otHourPrice: round2(260 / 6) }
     : { hours: 8, price: 500, otHours: 6, otMode: 'gong', otHourPrice: round2(500 / 6) };
 }
+/* 全新安装/清空后预置项目名（v1.0.22 改为未命名；已有用户数据不改名） */
+var DEFAULT_PROJECT_NAME = '未命名';
 function makeProject(name, type, now) {
   return {
     id: 'p' + (now || Date.now()) + Math.floor(Math.random() * 100000),
@@ -414,7 +416,7 @@ function buildPdfFromJpegs(images) {
 
 /* ---------- GitHub 更新检查（纯函数） ---------- */
 var GITHUB_REPO = 'huaxi6/project-jigong';
-var APP_VERSION = '1.0.21';
+var APP_VERSION = '1.0.22';
 function parseVersion(v) {
   var m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -453,6 +455,38 @@ function shouldPromptUpdate(current, latest, snooze, today) {
   return true;
 }
 
+/* 状态归一化/迁移：只补缺字段与名册同步，绝不改已有项目名与记录（v1.0.22） */
+function normalizeState(s) {
+  if (!s || !Array.isArray(s.projects) || !Array.isArray(s.records)) return null;
+  if (typeof s.calProjectId !== 'string') s.calProjectId = '';
+  if (typeof s.lastProjectId !== 'string') s.lastProjectId = '';
+  if (typeof s.lastPdfShowWage !== 'boolean') s.lastPdfShowWage = null;
+  s.theme = themeById(s.theme).id;
+  if (typeof s.lastBatchProjectId !== 'string') s.lastBatchProjectId = '';
+  /* 自定义备份文件夹（SAF 目录 URI+显示名）；换机导入后 URI 可能失效，写入时回退下载文件夹 */
+  if (typeof s.backupDirUri !== 'string') s.backupDirUri = '';
+  if (typeof s.backupDirName !== 'string') s.backupDirName = '';
+  /* 工人名册（v1.0.16）：全局名册 teamWorkers[{name,note}] 与各项目 workers 名单同步；
+     旧数据只有项目内名单，迁移时并入名册（同名合并），不丢人 */
+  var roster = [], seen = {};
+  (Array.isArray(s.teamWorkers) ? s.teamWorkers : []).forEach(function (w) {
+    var name = (w && typeof w === 'object') ? String(w.name || '').trim() : String(w || '').trim();
+    if (!name || seen[name]) return;
+    seen[name] = 1;
+    roster.push({ name: name, note: (w && w.note) ? String(w.note) : '' });
+  });
+  s.projects.forEach(function (proj) {
+    if (!Array.isArray(proj.workers)) proj.workers = [];
+    proj.workers = proj.workers.map(function (w) { return String(w || '').trim(); })
+      .filter(function (w, i, arr) { return w && arr.indexOf(w) === i; });
+    proj.workers.forEach(function (name) {
+      if (!seen[name]) { seen[name] = 1; roster.push({ name: name, note: '' }); }
+    });
+  });
+  s.teamWorkers = roster;
+  return s;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     MAX_PROJECTS: MAX_PROJECTS, KIND_LABEL: KIND_LABEL, JIE_CATS: JIE_CATS, REST_TYPES: REST_TYPES,
@@ -465,7 +499,8 @@ if (typeof module !== 'undefined' && module.exports) {
     otLabel: otLabel, calDayMarks: calDayMarks, teamOverview: teamOverview,
     THEMES: THEMES, themeById: themeById, themeVars: themeVars, mixWhite: mixWhite,
     buildPdfFromJpegs: buildPdfFromJpegs,
-    GITHUB_REPO: GITHUB_REPO, APP_VERSION: APP_VERSION,
+    GITHUB_REPO: GITHUB_REPO, APP_VERSION: APP_VERSION, DEFAULT_PROJECT_NAME: DEFAULT_PROJECT_NAME,
+    normalizeState: normalizeState,
     parseVersion: parseVersion, compareVersion: compareVersion,
     pickReleaseAsset: pickReleaseAsset, parseGithubRelease: parseGithubRelease,
     shouldPromptUpdate: shouldPromptUpdate
@@ -561,36 +596,6 @@ window.handleBack = function () {
   return true;
 };
 
-function normalizeState(s) {
-  if (!s || !Array.isArray(s.projects) || !Array.isArray(s.records)) return null;
-  if (typeof s.calProjectId !== 'string') s.calProjectId = '';
-  if (typeof s.lastProjectId !== 'string') s.lastProjectId = '';
-  if (typeof s.lastPdfShowWage !== 'boolean') s.lastPdfShowWage = null;
-  s.theme = themeById(s.theme).id;
-  if (typeof s.lastBatchProjectId !== 'string') s.lastBatchProjectId = '';
-  /* 自定义备份文件夹（SAF 目录 URI+显示名）；换机导入后 URI 可能失效，写入时回退下载文件夹 */
-  if (typeof s.backupDirUri !== 'string') s.backupDirUri = '';
-  if (typeof s.backupDirName !== 'string') s.backupDirName = '';
-  /* 工人名册（v1.0.16）：全局名册 teamWorkers[{name,note}] 与各项目 workers 名单同步；
-     旧数据只有项目内名单，迁移时并入名册（同名合并），不丢人 */
-  var roster = [], seen = {};
-  (Array.isArray(s.teamWorkers) ? s.teamWorkers : []).forEach(function (w) {
-    var name = (w && typeof w === 'object') ? String(w.name || '').trim() : String(w || '').trim();
-    if (!name || seen[name]) return;
-    seen[name] = 1;
-    roster.push({ name: name, note: (w && w.note) ? String(w.note) : '' });
-  });
-  s.projects.forEach(function (proj) {
-    if (!Array.isArray(proj.workers)) proj.workers = [];
-    proj.workers = proj.workers.map(function (w) { return String(w || '').trim(); })
-      .filter(function (w, i, arr) { return w && arr.indexOf(w) === i; });
-    proj.workers.forEach(function (name) {
-      if (!seen[name]) { seen[name] = 1; roster.push({ name: name, note: '' }); }
-    });
-  });
-  s.teamWorkers = roster;
-  return s;
-}
 function tryParseState(raw) {
   if (!raw) return null;
   try { return normalizeState(JSON.parse(raw)); } catch (e) { return null; }
@@ -608,7 +613,7 @@ function load() {
   if (bak) { loadRecoveredFromBak = true; return bak; }
   /* 主/备份键都读不出：若曾经有过数据或自动备份过，提示引导恢复，不静默当新装 */
   if (raw || bakRaw || loadMeta().lastAutoBackupAt) dataLostSuspect = true;
-  var p = makeProject('银川1', 'personal');
+  var p = makeProject(DEFAULT_PROJECT_NAME, 'personal');
   return { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', teamWorkers: [], projects: [p], records: [] };
 }
 /* 自动备份（v1.0.15）：数据变更防抖 2 秒后把完整备份 JSON 写到手机
@@ -666,6 +671,10 @@ window.__backupDirPicked = function (uri, name) {
   save(); /* 保存设置并触发一次自动备份写入新文件夹验证 */
   closeSheet(); render();
   toast('备份文件夹已设为「' + state.backupDirName + '」');
+};
+/* 原生选文件夹失败回调（iOS 书签失败/安卓授权失败）：明确提示，不静默像没选中 */
+window.__backupDirPickFailed = function (msg) {
+  toast(msg || '没选上文件夹，请进入要选的文件夹后点确认按钮再试');
 };
 function autoBackupStatusText() {
   var meta = loadMeta();
@@ -803,112 +812,3 @@ try {
   lunarDayFmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { day: 'numeric' });
   lunarMonthFmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { month: 'long' });
 } catch (e) {}
-var LUNAR_DAYS = ['', '初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十',
-  '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十',
-  '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
-var LUNAR_MONTHS = { '一月': '正月', '十一月': '冬月', '十二月': '腊月' };
-function lunarText(d) {
-  if (!lunarDayFmt) return '';
-  try {
-    var day = parseInt(lunarDayFmt.format(d), 10);
-    if (day === 1) {
-      var m = lunarMonthFmt.format(d).replace(/^闰/, '闰');
-      return LUNAR_MONTHS[m] || m;
-    }
-    return LUNAR_DAYS[day] || '';
-  } catch (e) { return ''; }
-}
-function copyText(text, okMsg) {
-  function done() { toast(okMsg || '已复制'); }
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(); });
-  } else fallbackCopy();
-  function fallbackCopy() {
-    var ta = document.createElement('textarea');
-    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-    document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); done(); } catch (e) { toast('复制失败'); }
-    document.body.removeChild(ta);
-  }
-}
-
-/* ================= PDF 工资表 =================
-   canvas 按 A4 150dpi 绘制（中文用系统字体）→ JPEG 页 → buildPdfFromJpegs 封装
-   → 原生桥存「下载」文件夹并弹系统分享；浏览器里则直接下载。 */
-function sanitizeFilename(name) {
-  return String(name || '').replace(/[\\/:*?"<>|]/g, '').trim() || '记工';
-}
-/* showWage=true 显示工资版；false 隐藏工资版（无工资列、备注抹金额）。文件名不带显示/隐藏后缀，只留项目+月份/范围 */
-function finishReport(base, showWage) {
-  showWage = showWage !== false;
-  base.showWage = showWage;
-  base.summary = pdfSummary(base.totals);
-  if (!showWage) {
-    base.rows = base.rows.map(function (r) {
-      var c = {};
-      Object.keys(r).forEach(function (k) { c[k] = r[k]; });
-      c.notes = (r.notesHidden || []).slice();
-      return c;
-    });
-  }
-  return base;
-}
-function buildCalendarReport(showWage) {
-  var y = ui.calY, m = ui.calM, range = monthRange(y, m), cp = calProject();
-  var opt = { range: range, projectId: cp ? cp.id : null, fillDays: true };
-  var rows = dailyRows(state.records, state.projects, opt);
-  var t = dailyTotals(rows);
-  return finishReport({
-    subtitle: ['项目：' + (cp ? cp.name : '全部项目'), '月份：' + y + '年' + m + '月',
-      '生成日期：' + todayStr()].join('　·　'),
-    rows: rows, totals: t, showProject: !cp,
-    filename: sanitizeFilename((cp ? cp.name : '全部项目') + '-' + y + '年' + m + '月') + '.pdf'
-  }, showWage);
-}
-function buildStatsReport(showWage) {
-  var range = presetRange(ui.statsPreset, new Date());
-  var sp = ui.statsProjId ? projById(ui.statsProjId) : null;
-  var opt = {
-    range: range, kind: ui.statsKind || null,
-    projectType: ui.statsProjType || null, projectId: sp ? sp.id : null, fillDays: false
-  };
-  var rows = dailyRows(state.records, state.projects, opt);
-  var t = dailyTotals(rows);
-  var presetLab = { month: '本月', lastMonth: '上月', year: '今年', all: '全部时间' }[ui.statsPreset] || '本月';
-  var projLab = sp ? sp.name : (ui.statsProjType === 'team' ? '班组记工'
-    : ui.statsProjType === 'personal' ? '个人记工' : '全部项目');
-  var rangeLab = range ? range[0] + ' 至 ' + range[1] : '全部时间';
-  return finishReport({
-    subtitle: ['项目：' + projLab, '类型：' + (ui.statsKind ? KIND_LABEL[ui.statsKind] : '全部'),
-      '范围：' + presetLab + '（' + rangeLab + '）', '生成日期：' + todayStr()].join('　·　'),
-    rows: rows, totals: t, showProject: !sp,
-    filename: sanitizeFilename(projLab + '-' + (range ? range[0] + '至' + range[1] : '全部时间')
-      + (ui.statsKind ? '-' + KIND_LABEL[ui.statsKind] : '')) + '.pdf'
-  }, showWage);
-}
-
-/* 工人日历页 PDF：只含该工人该项目当月，头部注明项目与员工姓名，
-   文件名「项目名-员工姓名-2026年12月.pdf」 */
-function buildWorkerReportFor(showWage, projectId, name, y, m) {
-  var proj = projById(projectId);
-  var range = monthRange(y, m);
-  var opt = { range: range, projectId: projectId, worker: name, fillDays: true };
-  var rows = dailyRows(state.records, state.projects, opt);
-  var t = dailyTotals(rows);
-  return finishReport({
-    subtitle: ['项目：' + (proj ? proj.name : '') + ' · ' + name, '月份：' + y + '年' + m + '月',
-      '生成日期：' + todayStr()].join('　·　'),
-    rows: rows, totals: t, showProject: false,
-    filename: sanitizeFilename((proj ? proj.name : '项目') + '-' + name + '-' + y + '年' + m + '月') + '.pdf'
-  }, showWage);
-}
-function buildWorkerReport(showWage) {
-  return buildWorkerReportFor(showWage, workerCal.projectId, workerCal.name, workerCal.y, workerCal.m);
-}
-
-var PDF_W = 1240, PDF_H = 1754, PDF_M = 72; /* A4 @150dpi */
-function pdfColumns(showProject, showWage) {
-  var cols = [{ key: 'date', label: '日期', w: showWage ? 238 : 262 }];
-  if (showProject) cols.push({ key: 'project', label: '项目', w: showWage ? 168 : 190 });
-  cols.push({ key: 'gong', label: '上班(个工)', w: showWage ? 138 : 190, align: 'center' });
-  cols.push({ key: 'ot', label: '加班(小时)', w: showWage ? 148 

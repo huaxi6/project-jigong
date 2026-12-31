@@ -200,21 +200,51 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
     // MARK: - 自定义备份文件夹（安全作用域书签）
 
     private func pickBackupDir() {
+        // 文件夹选择：UTType.folder + asCopy:false 返回安全作用域 URL。
+        // 用户需先进入目标文件夹，再点右上角「打开」确认（点文件夹只是进入，
+        // 操作说明已写在 app 的备份文件夹弹窗里）。
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
         picker.delegate = self
         picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = false
         present(picker, animated: true)
     }
 
+    private func reportPickFailed(_ message: String) {
+        let js = "window.__backupDirPickFailed && window.__backupDirPickFailed(\(jsString(message)))"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        reportPickFailed("已取消选择备份文件夹")
+    }
+
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard let url = urls.first else { return }
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        guard let bookmark = try? url.bookmarkData(options: [],
-                                                   includingResourceValuesForKeys: nil,
-                                                   relativeTo: nil) else { return }
+        guard let url = urls.first else {
+            reportPickFailed("没选上文件夹，请进入要选的文件夹后点右上角「打开」")
+            return
+        }
+        guard url.startAccessingSecurityScopedResource() else {
+            reportPickFailed("这个文件夹没授权成功，请换一个子文件夹再试")
+            return
+        }
+        defer { url.stopAccessingSecurityScopedResource() }
+        // v1.0.22 修复：安全作用域书签必须用 .minimalBookmark（苹果文档要求），
+        // 之前 options: [] 在 iCloud/文件提供方文件夹上会抛错且静默 return，
+        // 表现为「选了文件夹却没选中」。失败时明确回 JS 提示，不再静默。
+        let bookmark = (try? url.bookmarkData(options: .minimalBookmark,
+                                              includingResourceValuesForKeys: nil,
+                                              relativeTo: nil))
+            ?? (try? url.bookmarkData(options: [],
+                                      includingResourceValuesForKeys: nil,
+                                      relativeTo: nil))
+        guard let bookmark else {
+            reportPickFailed("这个文件夹保存授权失败，请选「我的 iPhone」或 iCloud 里的子文件夹再试")
+            return
+        }
         let b64 = bookmark.base64EncodedString()
-        let js = "window.__backupDirPicked && window.__backupDirPicked(\(jsString(b64)), \(jsString(url.lastPathComponent)))"
+        let name = url.lastPathComponent.isEmpty ? "自定义文件夹" : url.lastPathComponent
+        let js = "window.__backupDirPicked && window.__backupDirPicked(\(jsString(b64)), \(jsString(name)))"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
@@ -231,7 +261,7 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
             let accessing = dir.startAccessingSecurityScopedResource()
             defer { if accessing { dir.stopAccessingSecurityScopedResource() } }
             let url = dir.appendingPathComponent(fileName)
-            if (try? text.write(to: url, atomically: true, encoding: .utf8)) != nil {
+            if coordinatedWrite(text: text, to: url) {
                 reportBackup(ok: true, place: dir.lastPathComponent, customFailed: false)
                 return
             }
@@ -246,7 +276,23 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         let accessing = dir.startAccessingSecurityScopedResource()
         defer { if accessing { dir.stopAccessingSecurityScopedResource() } }
         let url = dir.appendingPathComponent(backupName)
-        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        var result = ""
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
+            result = (try? String(contentsOf: readURL, encoding: .utf8)) ?? ""
+        }
+        return result
+    }
+
+    /// 经文件协调写入（iCloud/第三方文件提供方文件夹需要协调，否则易写失败）。
+    private func coordinatedWrite(text: String, to url: URL) -> Bool {
+        var ok = false
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing,
+                                       error: &coordError) { writeURL in
+            ok = (try? text.write(to: writeURL, atomically: true, encoding: .utf8)) != nil
+        }
+        return ok
     }
 
     // MARK: - 更新日志（与 www 版本同步维护）

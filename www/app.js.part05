@@ -1,4 +1,278 @@
-ak; }
+    + '<div class="tbl-note">汇总为该项目累计，不随下方类型筛选变化；点任意一行可修改或删除</div>'
+    + '<div class="tbl-chips">' + chips + '</div>'
+    + '<div class="tbl"><div class="tbl-head"><span>日期</span><span>类型</span><span>明细</span><span class="amt-h">金额</span></div>'
+    + (rows || '<div class="empty">' + (kind ? '该类型暂无记录' : '暂无记录，点去记工添加') + '</div>')
+    + '</div><div style="height:16px"></div></div>';
+  $('#overlay').classList.add('show');
+  ui.overlay = 'proj-table';
+}
+function openDaySheet(ds) {
+  var cp = calProject();
+  var list = state.records.filter(function (r) { return r.date === ds && (!cp || r.projectId === cp.id); })
+    .sort(function (a, b) { return a.createdAt - b.createdAt; });
+  var p = ds.split('-');
+  var title = Number(p[1]) + '月' + Number(p[2]) + '日' + (ds === todayStr() ? ' · 今天' : '');
+  openSheet(sheetHead(title)
+    + '<div class="sh-body">'
+    + (list.length ? list.map(flowItemHtml).join('') : '<div class="empty" style="padding:22px">这天还没记工</div>')
+    + '</div>'
+    + '<div class="sh-foot" style="display:flex;gap:12px">'
+    + '<button class="btn-outline" style="flex:1" data-act="day-jie" data-date="' + ds + '">记借支/结算</button>'
+    + '<button class="btn-primary" style="flex:1;width:auto" data-act="day-record" data-date="' + ds + '">记工</button></div>');
+}
+/* ================= 事件 ================= */
+function bindPage() {
+  var f = $('#import-file');
+  if (f) f.addEventListener('change', onImportPick);
+}
+function onImportPick(ev) {
+  var file = ev.target.files && ev.target.files[0];
+  if (!file) return;
+  var reader = new FileReader();
+  reader.onload = function () {
+    try {
+      var s = JSON.parse(reader.result);
+      if (!s || !Array.isArray(s.projects) || !Array.isArray(s.records)) throw new Error('bad');
+      confirmSheet('导入备份', '将用备份里的 ' + s.projects.length + ' 个项目、' + s.records.length
+        + ' 条记录覆盖当前数据，确定导入？', '确定导入', function () {
+        applyImportedState(s, '导入成功');
+      });
+    } catch (e) { toast('备份文件不正确，导入失败'); }
+  };
+  reader.readAsText(file);
+}
+document.addEventListener('input', function (ev) {
+  if (form && /^f-/.test(ev.target.id || '')) refreshCalc();
+  if (ev.target.id === 'team-search') {
+    teamSearchQ = ev.target.value;
+    var now = new Date();
+    var ov = teamOverview(state.records, rosterNames(),
+      monthRange(now.getFullYear(), now.getMonth() + 1), todayStr());
+    var box = document.getElementById('team-worker-list');
+    if (box) box.innerHTML = teamWorkerCardsHtml(ov, teamSearchQ);
+  }
+  if (ev.target.id === 'batch-search' && batch) {
+    batch.q = ev.target.value;
+    var bb = document.getElementById('batch-worker-list');
+    if (bb) bb.innerHTML = batchWorkerListHtml();
+  }
+  if (ev.target.id === 'bpdf-search' && batchPdf) {
+    batchPdf.q = ev.target.value;
+    var pb = document.getElementById('bpdf-worker-list');
+    if (pb) pb.innerHTML = batchPdfWorkerListHtml();
+  }
+});
+document.addEventListener('change', function (ev) {
+  if (batchPdf && (ev.target.id === 'bpdf-project' || ev.target.id === 'bpdf-month')) {
+    collectBatchPdf(); renderBatchPdfSheet();
+  }
+});
+document.addEventListener('click', function (ev) {
+  var el = ev.target.closest ? ev.target.closest('[data-act]') : null;
+  if (ev.target.id === 'sheet-mask') { closeSheet(); return; }
+  if (!el) return;
+  var act = el.dataset.act, v = el.dataset.v, pid = el.dataset.pid;
+  switch (act) {
+    case 'tab':
+      if (Date.now() < suppressTabClickUntil) break; /* 拖动松手已处理，防 click 双重切换 */
+      goTab(el.dataset.tab); break;
+    case 'toggle-eye':
+      state.hideMoney = !state.hideMoney; save();
+      if (ui.overlay === 'worker-cal') { renderWorkerCalendar(); render(); }
+      else render();
+      break;
+    case 'toggle-role':
+      state.role = state.role === 'leader' ? 'worker' : 'leader'; save(); render();
+      toast(state.role === 'leader' ? '已切换为班组长' : '已切换为工人'); break;
+    case 'quick-add':
+      menuSheet('记一笔', [['记工', 'qa-record', ''], ['记借支', 'qa-jie', 'jie'],
+        ['记结算', 'qa-jie', 'jiesuan'], ['新建项目', 'new-project', '']]); break;
+    case 'qa-record': closeSheet(); openForm({ mode: 'record', projectId: defaultFormProjectId() }); break;
+    case 'qa-jie': closeSheet(); openForm({ mode: 'jie', jieKind: v, projectId: defaultFormProjectId() }); break;
+    case 'cal-proj': openCalProjectSheet(); break;
+    case 'cal-proj-set': {
+      state.calProjectId = v || '';
+      if (v) state.lastProjectId = v;
+      save(); closeSheet(); render();
+      toast(v ? '正在查看「' + (projById(v) || {}).name + '」' : '正在查看全部项目');
+      break;
+    }
+    case 'cal-new-project': closeSheet(); openNewProject(true); break;
+    case 'goto-projects': goTab('projects'); break;
+
+    /* 日历 */
+    case 'cal-prev':
+      ui.calM--; if (ui.calM < 1) { ui.calM = 12; ui.calY--; } render(); break;
+    case 'cal-next': {
+      var t = new Date();
+      if (ui.calY === t.getFullYear() && ui.calM === t.getMonth() + 1) break;
+      ui.calM++; if (ui.calM > 12) { ui.calM = 1; ui.calY++; } render(); break;
+    }
+    case 'cal-ym': {
+      var items = [], now = new Date();
+      for (var i = 0; i < 24; i++) {
+        var d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        items.push([d.getFullYear() + '年' + (d.getMonth() + 1) + '月', 'cal-ym-set',
+          d.getFullYear() + '-' + (d.getMonth() + 1),
+          d.getFullYear() === ui.calY && d.getMonth() + 1 === ui.calM]);
+      }
+      menuSheet('选择月份', items); break;
+    }
+    case 'cal-ym-set': {
+      var pp = v.split('-'); ui.calY = Number(pp[0]); ui.calM = Number(pp[1]);
+      closeSheet(); render(); break;
+    }
+    case 'cal-day': openDaySheet(el.dataset.date); break;
+    case 'day-record': closeSheet(); openForm({ mode: 'record', dates: [el.dataset.date], projectId: defaultFormProjectId() }); break;
+    case 'day-jie': closeSheet(); openForm({ mode: 'jie', dates: [el.dataset.date], projectId: defaultFormProjectId() }); break;
+    case 'share-month': openPdfChoice(buildCalendarReport); break;
+
+    /* 统计 */
+    case 'stats-view': ui.statsView = v; render(); break;
+    case 'stats-range':
+      menuSheet('时间范围', [['本月', 'stats-range-set', 'month', ui.statsPreset === 'month'],
+        ['上月', 'stats-range-set', 'lastMonth', ui.statsPreset === 'lastMonth'],
+        ['今年', 'stats-range-set', 'year', ui.statsPreset === 'year'],
+        ['全部时间', 'stats-range-set', 'all', ui.statsPreset === 'all']]); break;
+    case 'stats-range-set': ui.statsPreset = v; closeSheet(); render(); break;
+    case 'stats-kind':
+      menuSheet('记工类型', [['全部类型', 'stats-kind-set', '', !ui.statsKind]]
+        .concat(Object.keys(KIND_LABEL).filter(function (k) { return k !== 'rest'; }).map(function (k) {
+          return [KIND_LABEL[k], 'stats-kind-set', k, ui.statsKind === k];
+        }))); break;
+    case 'stats-kind-set': ui.statsKind = v; closeSheet(); render(); break;
+    case 'stats-projtype':
+      menuSheet('选择项目', [['全部项目', 'stats-projtype-set', '', !ui.statsProjType && !ui.statsProjId],
+        ['个人记工', 'stats-projtype-set', 'type:personal', ui.statsProjType === 'personal'],
+        ['班组记工', 'stats-projtype-set', 'type:team', ui.statsProjType === 'team']]
+        .concat(sortedProjects(state.projects).map(function (p) {
+          return [p.name + '（' + (p.type === 'team' ? '班组记工' : '个人记工') + '）',
+            'stats-projtype-set', 'proj:' + p.id, ui.statsProjId === p.id];
+        }))); break;
+    case 'stats-projtype-set':
+      if (v.indexOf('proj:') === 0) { ui.statsProjId = v.slice(5); ui.statsProjType = ''; }
+      else if (v.indexOf('type:') === 0) { ui.statsProjType = v.slice(5); ui.statsProjId = ''; }
+      else { ui.statsProjType = ''; ui.statsProjId = ''; }
+      closeSheet(); render(); break;
+    case 'stats-worker': {
+      var wnames = rosterNames();
+      state.records.forEach(function (r) {
+        if (r.worker && wnames.indexOf(r.worker) < 0) wnames.push(r.worker);
+      });
+      menuSheet('选择工人', [['全部工人', 'stats-worker-set', '', !ui.statsWorker]]
+        .concat(wnames.map(function (name) {
+          return [name, 'stats-worker-set', name, ui.statsWorker === name];
+        }))); break;
+    }
+    case 'stats-worker-set': ui.statsWorker = v; closeSheet(); render(); break;
+    case 'unsettled-info':
+      confirmSheet('未结算怎么算', '未结算 = 累计工钱（点工+包工+工量）− 借支 − 结算，不受上方时间范围限制。', '知道了', function () { closeSheet(); });
+      break;
+    case 'share-stats': openPdfChoice(buildStatsReport); break;
+    case 'pdf-gen': {
+      var showWage = v !== 'hide';
+      state.lastPdfShowWage = showWage; save(); closeSheet();
+      if (pendingPdfBuilder) generatePdfReport(pendingPdfBuilder(showWage));
+      pendingPdfBuilder = null;
+      break;
+    }
+    case 'flow-all': {
+      var range0 = presetRange(ui.statsPreset, new Date());
+      openFlow('详细流水', function (r) {
+        return inRange(r.date, range0)
+          && (!ui.statsWorker || (r.worker || '') === ui.statsWorker)
+          && (!ui.statsKind || r.kind === ui.statsKind)
+          && (!ui.statsProjId || r.projectId === ui.statsProjId)
+          && (!ui.statsProjType || (projById(r.projectId) || {}).type === ui.statsProjType);
+      }); break;
+    }
+    case 'flow-kind': {
+      var kind = el.dataset.kind, range = presetRange(ui.statsPreset, new Date());
+      openFlow(KIND_LABEL[kind] + '流水', function (r) {
+        return r.kind === kind && inRange(r.date, range)
+          && (!ui.statsWorker || (r.worker || '') === ui.statsWorker)
+          && (!ui.statsProjId || r.projectId === ui.statsProjId)
+          && (!ui.statsProjType || (projById(r.projectId) || {}).type === ui.statsProjType);
+      }); break;
+    }
+    case 'flow-project': {
+      var range2 = presetRange(ui.statsPreset, new Date());
+      openFlow((projById(pid) || {}).name + ' 流水', function (r) {
+        return r.projectId === pid && inRange(r.date, range2)
+          && (!ui.statsWorker || (r.worker || '') === ui.statsWorker);
+      }); break;
+    }
+    case 'flow-edit': {
+      var rec = state.records.filter(function (r) { return r.id === el.dataset.id; })[0];
+      closeSheet();
+      if (rec) openForm({ record: rec });
+      break;
+    }
+
+    /* 项目 */
+    case 'proj-tab': ui.projTab = v; render(); break;
+    case 'sort-menu':
+      menuSheet('排序方式', [['按创建时间', 'sort-set', 'created', state.sort === 'created'],
+        ['按名称', 'sort-set', 'name', state.sort === 'name']]); break;
+    case 'sort-set': state.sort = v; save(); closeSheet(); render(); break;
+    case 'new-project': closeSheet(); openNewProject(); break;
+    case 'proj-settings': openProjectSettings(pid); break;
+    case 'proj-table': openProjectTable(pid, ''); break;
+    case 'table-kind': openProjectTable(pid, v, true); break;
+    case 'proj-record': openForm({ mode: 'record', projectId: pid }); break;
+    case 'proj-jie': openForm({ mode: 'jie', projectId: pid }); break;
+    case 'np-type': {
+      var nm = $('#np-name'); if (nm) editingProject.name = nm.value;
+      editingProject.type = v; renderNewProject(); break;
+    }
+    case 'np-save': {
+      var name = ($('#np-name').value || '').trim();
+      if (!name) { toast('请填写项目名称'); break; }
+      if (!canAddProject(state.projects)) { toast('最多可创建' + MAX_PROJECTS + '个项目，已达上限'); break; }
+      editingProject.name = name; editingProject.createdAt = Date.now();
+      state.projects.push(editingProject);
+      state.lastProjectId = editingProject.id;
+      if (newProjectFromCal) state.calProjectId = editingProject.id;
+      newProjectFromCal = false;
+      save(); closeOverlay();
+      ui.tab = state.calProjectId === editingProject.id && ui.tab === 'calendar' ? 'calendar' : 'projects';
+      ui.projTab = editingProject.type === 'team' ? 'team' : 'mine';
+      render(); toast('项目已创建'); break;
+    }
+    case 'proj-rename':
+      inputSheet('项目名称', '项目名称', editingProject.name, '请输入项目名称', function (val) {
+        if (!val) { toast('名称不能为空'); return; }
+        editingProject.name = val; save(); closeSheet();
+        openProjectSettings(editingProject.id, true);
+      }); break;
+    case 'proj-std': {
+      var nmEl = $('#np-name'); if (nmEl) editingProject.name = nmEl.value;
+      var inForm = ui.overlay === 'form';
+      var proj = inForm ? formProject() : editingProject;
+      openStdSheet(proj, el.dataset.kind, function () {
+        if (inForm) renderForm();
+        else if (ui.overlay === 'new-project') renderNewProject();
+        else openProjectSettings(editingProject.id, true);
+      }); break;
+    }
+    case 'form-std': {
+      collectForm();
+      openStdSheet(formProject(), form.kind, function () { renderForm(); });
+      break;
+    }
+    case 'std-otmode':
+      collectStd();
+      stdEdit.draft.otMode = stdEdit.draft.otMode === 'hour' ? 'gong' : 'hour';
+      if (stdEdit.draft.otMode === 'hour' && !(stdEdit.draft.otHourPrice > 0))
+        stdEdit.draft.otHourPrice = stdEdit.draft.otHours > 0
+          ? round2(stdEdit.draft.price / stdEdit.draft.otHours) : 0;
+      renderStdSheet(); break;
+    case 'std-ok': {
+      collectStd();
+      var d = stdEdit.draft;
+      if (!(d.hours > 0) || !(d.price > 0)) { toast('上班小时和金额要大于 0'); break; }
+      if (d.otMode === 'gong' && !(d.otHours > 0)) { toast('加班折工小时要大于 0'); break; }
+      if (d.otMode === 'hour' && !(d.otHourPrice > 0)) { toast('加班小时价要大于 0'); break; }
       stdEdit.project[stdEdit.kind] = d;
       if (projById(stdEdit.project.id)) save();
       var after = stdEdit.after; stdEdit = null;
@@ -255,12 +529,21 @@ ak; }
     }
     case 'import-data': { var f2 = $('#import-file'); if (f2) f2.click(); break; }
     case 'auto-backup-now': doAutoBackup(true); break;
-    case 'backup-dir-open':
-      menuSheet('备份文件夹', [
-        ['选择文件夹…', 'backup-dir-pick', '', !!state.backupDirUri],
-        ['使用默认下载文件夹', 'backup-dir-default', '', !state.backupDirUri]
-      ]);
+    case 'backup-dir-open': {
+      var isIos = !!(window.AndroidBridge && AndroidBridge.isIOS)
+        || /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+      var guide = isIos
+        ? '点「选择文件夹」后，在系统「文件」里先进入要选的文件夹（点文件夹只是进入），再点右上角「打开」才算选上。「我的 iPhone / iCloud 云盘」根目录不能直接选，请选里面的子文件夹，没有可先新建一个（如「记工备份」）。'
+        : '点「选择文件夹」后，先进入要选的文件夹（点文件夹只是进入），再点底部「使用此文件夹」，然后点「允许」才算选上。手机根目录和「下载」文件夹本身系统不让选，请选里面的子文件夹，没有可先新建一个（如「记工备份」）。';
+      openSheet(sheetHead('备份文件夹') + '<div class="sh-body">'
+        + '<div class="gray" style="font-size:13.5px;line-height:1.6;margin:2px 0 10px">' + guide + '</div>'
+        + '<button class="menu-item" data-act="backup-dir-pick"><span>选择文件夹…</span>'
+        + (state.backupDirUri ? '<span class="tick">✓</span>' : '') + '</button>'
+        + '<button class="menu-item" data-act="backup-dir-default"><span>使用默认下载文件夹</span>'
+        + (!state.backupDirUri ? '<span class="tick">✓</span>' : '') + '</button>'
+        + '</div>');
       break;
+    }
     case 'backup-dir-pick':
       if (window.AndroidBridge && AndroidBridge.pickBackupDir) {
         try { AndroidBridge.pickBackupDir(); } catch (e) { toast('打开文件夹选择器失败'); }
@@ -296,12 +579,12 @@ ak; }
       break;
     case 'show-changelog':
       if (window.AndroidBridge && AndroidBridge.showChangelog) AndroidBridge.showChangelog();
-      else toast('v1.0.21 GitHub 自动更新弹窗、备份自定义文件夹、iOS 版');
+      else toast('v1.0.22 全新安装预置项目改名「未命名」、修复备份文件夹选择');
       break;
     case 'clear-data':
       confirmSheet('清空全部数据', '将删除全部项目和记工记录，不能恢复。建议先导出备份。确定清空？', '确定清空', function () {
         confirmSheet('再次确认', '真的要清空全部数据吗？', '清空', function () {
-          var p = makeProject('银川1', 'personal');
+          var p = makeProject(DEFAULT_PROJECT_NAME, 'personal');
           state = { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', teamWorkers: [], projects: [p], records: [] }; ui.statsProjId = ''; ui.statsWorker = '';
           applyTheme();
           suppressAutoBackupOnce = true; /* 清空不覆盖下载文件夹里的自动备份，留作后悔药 */
