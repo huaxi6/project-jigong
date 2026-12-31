@@ -1,0 +1,38 @@
+# 签名密钥与口令（绝不入库）
+*.keystore
+*.jks
+key.properties
+keystore-password.txt
+*.idsig
+
+# 构建产物
+build/
+build-ios/
+Payload/
+*.apk
+*.ipa
+*.aab
+
+# iOS 构建时由 workflow 从 ../www 拷贝
+ios/ProjectJigong/www/
+
+# 本地数据/备份/样例
+*备份*.json
+*存档*
+jigong_v1*
+*.localstorage
+*.pdf
+screenshot-*.png
+design/
+
+# 旧手动更新源（已停用，改 GitHub Releases）
+version.json
+
+# 杂项
+.DS_Store
+*.muse-github-snapshot-sync.json
+*.muse-github-snapshot-sync.json.tmp-*
+
+# 图标 PNG 由 tools/restore-icons.py 从 base64 还原
+android/res/**/*.png
+ios/ProjectJigong/Assets.xcassets/AppIcon.appiconset/icon-1024.png
