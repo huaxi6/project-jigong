@@ -1,4 +1,4 @@
-      hiddenNotes: hidden.rows.map(r => r.notes.join('；')).join('|'),
+enNotes: hidden.rows.map(r => r.notes.join('；')).join('|'),
       restRow: report.rows[3], hiddenRestRow: hidden.rows[3],
       allNotes: report.rows.map(r => r.notes.join('；')).join('|'),
       hiddenSummary: hidden.summary, hiddenSubtitle: hidden.subtitle,
@@ -583,109 +583,114 @@
     document.querySelector('#sheet').classList.contains('show'))),
     '数据恢复后启动不再弹丢失提示');
 
-  /* ===== 自定义备份文件夹（SAF，假桥模拟） ===== */
+  /* ===== 自定义备份位置（v1.0.23 选文件保存位置，假桥模拟） ===== */
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(300);
-  ok((await text('#page')).includes('备份文件夹')
+  ok((await text('#page')).includes('备份位置')
     && (await text('#page')).includes('下载文件夹 / 记工自动备份.json'),
-    '我的页备份文件夹行默认显示下载文件夹');
-  await page.evaluate(() => {
-    window.__dirCapture = null;
+    '我的页备份位置行默认显示下载文件夹');
+  const installFakeBridge = () => page.evaluate(() => {
+    window.__fileCapture = null; window.__dirCapture = null;
     window.AndroidBridge = {
-      getVersion: () => '1.0.20', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      getVersion: () => '1.0.23', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      pickBackupFile: () => setTimeout(
+        () => window.__backupFilePicked('content://doc/backup-file', '记工自动备份.json'), 30),
+      autoBackupToFile: (uri, name, text) => {
+        window.__fileCapture = { uri, name, text };
+        setTimeout(() => window.__autoBackupResult(true, '记工自动备份.json', false), 30);
+      },
+      readAutoBackupFromFile: () => {
+        const s = JSON.parse(localStorage.getItem('jigong_v1'));
+        s.nickname = '文件恢复'; return JSON.stringify(s);
+      },
       pickBackupDir: () => setTimeout(
         () => window.__backupDirPicked('content://tree/test-dir', '记工备份'), 30),
       autoBackupToDir: (uri, name, text) => {
         window.__dirCapture = { uri, name, text };
         setTimeout(() => window.__autoBackupResult(true, '记工备份', false), 30);
       },
-      autoBackup: (name, text) => setTimeout(
-        () => window.__autoBackupResult(true, '下载文件夹', false), 30),
       readAutoBackupFromDir: () => {
         const s = JSON.parse(localStorage.getItem('jigong_v1'));
-        s.nickname = '自定义恢复'; return JSON.stringify(s);
+        s.nickname = '旧文件夹恢复'; return JSON.stringify(s);
       },
+      autoBackup: (name, text) => setTimeout(
+        () => window.__autoBackupResult(true, '下载文件夹', false), 30),
       readAutoBackup: () => {
         const s = JSON.parse(localStorage.getItem('jigong_v1'));
         s.nickname = '下载回退'; return JSON.stringify(s);
       }
     };
   });
+  await installFakeBridge();
   await page.click('[data-act="backup-dir-open"]');
   await page.waitForTimeout(300);
   const dirSheet = await text('#sheet');
-  ok(dirSheet.includes('选择文件夹') && dirSheet.includes('使用默认下载文件夹'),
-    '备份文件夹 sheet 含选择文件夹/恢复默认');
-  ok(dirSheet.includes('使用此文件夹') && dirSheet.includes('允许')
-    && dirSheet.includes('下载') && dirSheet.includes('子文件夹'),
-    '备份文件夹 sheet 写明安卓选择步骤与根目录/下载限制');
+  ok(dirSheet.includes('备份位置') && dirSheet.includes('选择保存位置')
+    && dirSheet.includes('使用默认下载文件夹'),
+    '备份位置 sheet 含选择保存位置/恢复默认');
+  ok(dirSheet.includes('记工自动备份.json') && dirSheet.includes('保存')
+    && dirSheet.includes('任意文件夹') && dirSheet.includes('直接更新这个文件'),
+    '备份位置 sheet 写明选位置保存文件步骤（两端统一）');
   await shot('53-backup-dir-guide');
-  await page.evaluate(() => window.__backupDirPickFailed('没选上文件夹，请点使用此文件夹'));
+  await page.evaluate(() => window.__backupFilePickFailed('没选上备份位置，请选一个位置后点保存'));
   await page.waitForTimeout(200);
-  ok((await text('#toast')).includes('没选上文件夹'), '选文件夹失败回调有明确提示不静默');
+  ok((await text('#toast')).includes('没选上备份位置'), '选位置失败回调有明确提示不静默');
   await page.click('[data-act="backup-dir-pick"]');
-  await page.waitForTimeout(2600); /* 选完 save 触发防抖自动备份写入新文件夹 */
-  const dirCap = await page.evaluate(() => window.__dirCapture && {
-    uri: window.__dirCapture.uri, name: window.__dirCapture.name,
-    inState: JSON.parse(window.__dirCapture.text).backupDirUri,
+  await page.waitForTimeout(2600); /* 选完 save 触发防抖自动备份覆写所选文件 */
+  const fileCap = await page.evaluate(() => window.__fileCapture && {
+    uri: window.__fileCapture.uri, name: window.__fileCapture.name,
+    inState: JSON.parse(window.__fileCapture.text).backupFileUri,
     page: document.querySelector('#page').textContent
   });
-  ok(dirCap && dirCap.uri === 'content://tree/test-dir'
-    && dirCap.name === '记工自动备份.json'
-    && dirCap.inState === 'content://tree/test-dir',
-    '选文件夹后自动备份写入所选目录且 URI 进备份数据: ' + JSON.stringify(dirCap && dirCap.uri));
-  ok(dirCap.page.includes('记工备份 / 记工自动备份.json')
-    && dirCap.page.includes('上次备份') && dirCap.page.includes('· 记工备份'),
-    '状态行显示实际写入位置为自定义文件夹');
-  /* 恢复优先读自定义文件夹 */
+  ok(fileCap && fileCap.uri === 'content://doc/backup-file'
+    && fileCap.name === '记工自动备份.json'
+    && fileCap.inState === 'content://doc/backup-file',
+    '选保存位置后自动备份覆写所选文件且 URI 进备份数据');
+  ok(fileCap.page.includes('备份位置') && fileCap.page.includes('上次备份')
+    && fileCap.page.includes('记工自动备份.json'),
+    '状态行显示实际写入位置为所选备份文件');
+  /* 恢复优先读自定义备份文件 */
   await page.click('[data-act="restore-auto-backup"]');
   await page.waitForTimeout(350);
-  ok((await text('#sheet')).includes('「记工备份」自动备份'),
-    '恢复确认注明来源为自定义文件夹');
+  ok((await text('#sheet')).includes('「记工自动备份.json」自动备份'),
+    '恢复确认注明来源为自定义备份文件');
   await page.click('[data-act="confirm-ok"]');
   await page.waitForTimeout(500);
-  ok((await text('#page')).includes('自定义恢复'), '从自定义备份文件夹恢复成功');
-  /* 自定义文件夹失效：写入回退下载文件夹并提示重新选择 */
+  ok((await text('#page')).includes('文件恢复'), '从自定义备份文件恢复成功');
+  /* 自定义文件失效：写入回退下载文件夹并提示重新选择 */
   await page.evaluate(() => {
-    window.AndroidBridge.autoBackupToDir = (uri, name, text) => setTimeout(
+    window.AndroidBridge.autoBackupToFile = (uri, name, text) => setTimeout(
       () => window.__autoBackupResult(true, '下载文件夹', true), 30);
-    window.AndroidBridge.readAutoBackupFromDir = () => '';
+    window.AndroidBridge.readAutoBackupFromFile = () => '';
   });
   await page.click('[data-act="auto-backup-now"]');
   await page.waitForTimeout(500);
   const failTxt = await text('#page');
-  ok(failTxt.includes('下载文件夹') && failTxt.includes('自定义文件夹失效，请重新选择'),
-    '自定义文件夹失效时回退下载文件夹且状态提示重新选择');
-  /* 恢复时自定义读不到 -> 回退下载文件夹并说明 */
+  ok(failTxt.includes('下载文件夹') && failTxt.includes('自定义位置失效，请重新选择'),
+    '自定义备份文件失效时回退下载文件夹且状态提示重新选择');
   await page.click('[data-act="restore-auto-backup"]');
   await page.waitForTimeout(350);
   const fbSheet = await text('#sheet');
-  ok(fbSheet.includes('自定义备份文件夹读不到') && fbSheet.includes('下载文件夹'),
+  ok(fbSheet.includes('自定义备份位置读不到') && fbSheet.includes('下载文件夹'),
     '恢复回退下载文件夹时明确提示');
   await page.click('[data-act="confirm-ok"]');
   await page.waitForTimeout(500);
   ok((await text('#page')).includes('下载回退'), '回退下载文件夹恢复成功');
-  /* 恢复默认下载文件夹 */
-  await page.click('[data-act="backup-dir-open"]');
-  await page.waitForTimeout(300);
-  await page.click('[data-act="backup-dir-default"]');
-  await page.waitForTimeout(400);
-  const defState = await page.evaluate(() => {
-    const s = JSON.parse(localStorage.getItem('jigong_v1'));
-    return { uri: s.backupDirUri, page: document.querySelector('#page').textContent };
-  });
-  ok(defState.uri === '' && defState.page.includes('下载文件夹 / 记工自动备份.json'),
-    '可恢复默认下载文件夹');
-
-  /* ===== v1.0.16 班组总览（方案一） ===== */
+  /* 旧版文件夹 URI 兼容：只有 backupDirUri 时仍写/读旧文件夹 */
   await page.evaluate(() => {
-    const now = new Date();
-    const pad = n => (n < 10 ? '0' : '') + n;
-    const ds = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-    const today = ds(now);
-    const first = ds(new Date(now.getFullYear(), now.getMonth(), 1));
-    const lastM = ds(new Date(now.getFullYear(), now.getMonth() - 1, 15));
-    const std = price => ({ hours: 8, price, otHours: 6, otMode: 'gong', otHourPrice: Math.round(price / 6 * 100) / 100 });
-    const p1 = { id: 'tp1', name: '银川1', type: 'team', createdAt: 1, workers: ['张师傅', '李师傅'], dian: std(500), bao: std(260) };
-    const p2 = { id: 'tp2', name: '工地B', type: 'team', createdAt: 2, workers: ['张师傅', '王强', '刘洋', '陈亮'], dian: std(500), bao: std(260) };
-    let i = 0;
+    const s = JSON.parse(localStorage.getItem('jigong_v1'));
+    s.backupFileUri = ''; s.backupFileName = '';
+    s.backupDirUri = 'content://tree/test-dir'; s.backupDirName = '记工备份';
+    localStorage.setItem('jigong_v1', JSON.stringify(s));
+    localStorage.setItem('jigong_v1_bak', JSON.stringify(s));
+  });
+  await page.reload();
+  await page.waitForTimeout(500);
+  await installFakeBridge();
+  await page.click('[data-act="tab"][data-tab="mine"]');
+  await page.waitForTimeout(300);
+  ok((await text('#page')).includes('记工备份 / 记工自动备份.json'),
+    '旧文件夹位置显示兼容');
+  await page.click('[data-act="auto-backup-now"]');
+  await page.waitForTimeout(500);
+  const dirCap

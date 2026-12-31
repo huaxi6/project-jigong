@@ -1,3 +1,17 @@
+人') + ' · 本地记工，数据保存在本机</div></div></div>'
+    + '<div class="wrap">'
+    + '<div class="card" style="padding:4px 16px">'
+    +   '<button class="rowline" data-act="edit-nickname"><span>昵称</span><span class="gray">' + esc(name) + ' <span class="chev">›</span></span></button>'
+    +   '<button class="rowline" data-act="toggle-role"><span>身份</span><span class="gray">' + (state.role === 'leader' ? '班组长' : '工人') + '（点击切换） <span class="chev">›</span></span></button>'
+    +   '<button class="rowline" data-act="theme-open"><span>主题设置</span><span class="gray"><span class="theme-dot" style="background:' + th.primary + '"></span>' + esc(th.name) + ' <span class="chev">›</span></span></button>'
+    +   '<button class="rowline" data-act="export-data"><span>导出备份</span><span class="chev">›</span></button>'
+    +   '<button class="rowline" data-act="import-data"><span>导入备份</span><span class="chev">›</span></button>'
+    +   '<button class="rowline" data-act="auto-backup-now"><span>自动备份<div class="sub">' + esc(autoBackupStatusText()) + '</div></span><span class="chev">›</span></button>'
+    +   '<button class="rowline" data-act="backup-dir-open"><span>备份位置<div class="sub">' + esc(backupDirLabel()) + '</div></span><span class="chev">›</span></button>'
+    +   '<button class="rowline" data-act="restore-auto-backup"><span>从自动备份恢复<div class="sub">' + esc(backupDirLabel()) + '</div></span><span class="chev">›</span></button>'
+    + '</div>'
+    + '<div class="card update-box"><div style="font-size:16.5px;font-weight:600">检查更新</div>'
+    +   '<div class="gray" style="font-size:13.5px;margin-top:6px;line-height:1.6">打开 app 会自动检查 GitHub 新版本，有新版弹窗提醒，点立即更新下载覆盖安装，记工数据保留。不用再粘贴更新源了。</div>'
     +   '<div class="btns"><button class="btn-primary" data-act="check-update">立即检查</button></div>'
     +   '<button class="flow-link" data-act="show-changelog">查看更新日志</button>'
     + '</div>'
@@ -630,26 +644,3 @@ function openProjectTable(pid, kind, isRestore) {
     }).slice().sort(function (a, b) { return b.date.localeCompare(a.date) || b.createdAt - a.createdAt; });
   var chips = [['', '全部']].concat(Object.keys(KIND_LABEL).map(function (k) { return [k, KIND_LABEL[k]]; }))
     .map(function (c) {
-      return '<button class="chip' + (kind === c[0] ? ' on' : '') + '" data-act="table-kind" data-v="' + c[0]
-        + '" data-pid="' + pid + '">' + c[1] + '</button>';
-    }).join('');
-  var rows = list.map(function (r) {
-    var green = r.kind === 'jie' || r.kind === 'jiesuan';
-    return '<button class="tbl-row" data-act="flow-edit" data-id="' + r.id + '">'
-      + '<span class="dt">' + r.date + '</span>'
-      + '<span class="tag' + (green ? ' jie' : r.kind === 'rest' ? ' rest' : '') + '">' + KIND_LABEL[r.kind] + '</span>'
-      + '<span class="detail">' + esc(tableDetail(r)) + '</span>'
-      + '<span class="amt ' + (green ? 'green' : 'blue') + '">' + (r.kind === 'rest' ? '—' : '¥' + money(r.amount)) + '</span></button>';
-  }).join('');
-  $('#overlay').innerHTML =
-    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="close-overlay">‹</button>'
-    + '<div class="title" style="flex:1;text-align:center;font-size:19px;font-weight:700;min-width:0;'
-    + 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(p.name) + '</div>'
-    + '<button class="link-btn" data-act="proj-record" data-pid="' + pid + '" style="flex:0 0 auto">去记工</button></div></div>'
-    + '<div class="ov-body">'
-    + '<div class="tbl-sum">'
-    +   '<div class="cell"><div class="lab">累计工钱</div><div class="val blue">' + money(sum.wage) + '</div></div>'
-    +   '<div class="cell"><div class="lab">借支</div><div class="val green">' + money(sum.jie.amount) + '</div></div>'
-    +   '<div class="cell"><div class="lab">结算</div><div class="val green">' + money(sum.jiesuan.amount) + '</div></div>'
-    +   '<div class="cell"><div class="lab">未结算</div><div class="val orange">' + money(sum.unsettled) + '</div></div>'
-    + '</div>'

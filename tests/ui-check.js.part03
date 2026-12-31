@@ -1,3 +1,38 @@
+ = await page.evaluate(() => window.__dirCapture && window.__dirCapture.uri);
+  ok(dirCap === 'content://tree/test-dir', '旧文件夹 URI 仍可自动备份写入');
+  await page.click('[data-act="restore-auto-backup"]');
+  await page.waitForTimeout(350);
+  ok((await text('#sheet')).includes('记工备份 / 记工自动备份.json'),
+    '旧文件夹恢复来源兼容');
+  await page.click('[data-act="confirm-ok"]');
+  await page.waitForTimeout(500);
+  ok((await text('#page')).includes('旧文件夹恢复'), '从旧文件夹恢复成功');
+  /* 恢复默认下载文件夹 */
+  await page.click('[data-act="backup-dir-open"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="backup-dir-default"]');
+  await page.waitForTimeout(400);
+  const defState = await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('jigong_v1'));
+    return { fileUri: s.backupFileUri, dirUri: s.backupDirUri,
+      page: document.querySelector('#page').textContent };
+  });
+  ok(defState.fileUri === '' && defState.dirUri === ''
+    && defState.page.includes('下载文件夹 / 记工自动备份.json'),
+    '可恢复默认下载文件夹');
+
+  /* ===== v1.0.16 班组总览（方案一） ===== */
+  await page.evaluate(() => {
+    const now = new Date();
+    const pad = n => (n < 10 ? '0' : '') + n;
+    const ds = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    const today = ds(now);
+    const first = ds(new Date(now.getFullYear(), now.getMonth(), 1));
+    const lastM = ds(new Date(now.getFullYear(), now.getMonth() - 1, 15));
+    const std = price => ({ hours: 8, price, otHours: 6, otMode: 'gong', otHourPrice: Math.round(price / 6 * 100) / 100 });
+    const p1 = { id: 'tp1', name: '银川1', type: 'team', createdAt: 1, workers: ['张师傅', '李师傅'], dian: std(500), bao: std(260) };
+    const p2 = { id: 'tp2', name: '工地B', type: 'team', createdAt: 2, workers: ['张师傅', '王强', '刘洋', '陈亮'], dian: std(500), bao: std(260) };
+    let i = 0;
     const rec = (projectId, date, kind, worker, amount, workGong, otHours) =>
       ({ id: 'tr' + (++i), projectId, date, kind, worker, amount, workGong: workGong || 0, otHours: otHours || 0, createdAt: i });
     const s = {

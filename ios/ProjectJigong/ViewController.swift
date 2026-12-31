@@ -3,13 +3,14 @@ import WebKit
 import UniformTypeIdentifiers
 
 /// 项目记工 iOS 壳：WKWebView 加载打包的 www，并提供与安卓同名的
-/// window.AndroidBridge JS 桥（PDF 分享/保存、自动备份、选备份文件夹、版本、打开链接）。
+/// window.AndroidBridge JS 桥（PDF 分享/保存、自动备份、选备份位置、版本、打开链接）。
 /// 同步返回的方法（getVersion/readAutoBackup 等）走 prompt() 通道，
 /// 异步方法走 webkit.messageHandlers.bridge。
 class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
                       WKScriptMessageHandler, UIDocumentPickerDelegate {
 
     private var webView: WKWebView!
+    private var pickingBackupFile = false
     private let backupName = "记工自动备份.json"
 
     override func viewDidLoad() {
@@ -62,9 +63,12 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         saveFile: function (name, text) { post('saveFile', [name, text]); },
         autoBackup: function (name, text) { post('autoBackup', [name, text]); },
         autoBackupToDir: function (uri, name, text) { post('autoBackupToDir', [uri, name, text]); },
+        autoBackupToFile: function (uri, name, text) { post('autoBackupToFile', [uri, name, text]); },
         readAutoBackup: function () { return sync('readAutoBackup'); },
         readAutoBackupFromDir: function (uri) { return sync('readAutoBackupFromDir', [uri]); },
+        readAutoBackupFromFile: function (uri) { return sync('readAutoBackupFromFile', [uri]); },
         pickBackupDir: function () { post('pickBackupDir', []); },
+        pickBackupFile: function () { post('pickBackupFile', []); },
         openUrl: function (url) { post('openUrl', [url]); },
         downloadUpdate: function (url) { post('openUrl', [url]); },
         checkUpdate: function () { if (window.__checkGithubUpdate) window.__checkGithubUpdate(true); },
@@ -100,6 +104,8 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
             completionHandler(readDocumentsBackup())
         case "readAutoBackupFromDir":
             completionHandler(readCustomDirBackup(bookmarkB64: args.first as? String ?? ""))
+        case "readAutoBackupFromFile":
+            completionHandler(readCustomFileBackup(bookmarkB64: args.first as? String ?? ""))
         default:
             completionHandler("")
         }
@@ -137,8 +143,12 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
                 self.reportBackup(ok: ok, place: "本机 Documents", customFailed: false)
             case "autoBackupToDir":
                 self.autoBackupToCustomDir(bookmarkB64: s(0), name: s(1), text: s(2))
+            case "autoBackupToFile":
+                self.autoBackupToCustomFile(bookmarkB64: s(0), name: s(1), text: s(2))
             case "pickBackupDir":
                 self.pickBackupDir()
+            case "pickBackupFile":
+                self.pickBackupFile()
             case "openUrl":
                 if let url = URL(string: s(0)) { UIApplication.shared.open(url) }
             case "showChangelog":
@@ -197,7 +207,33 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         return String(arr.dropFirst().dropLast())
     }
 
-    // MARK: - 自定义备份文件夹（安全作用域书签）
+    // MARK: - 自定义备份位置（安全作用域书签）
+
+    /// 选备份保存位置（v1.0.23 与安卓一致）：导出「记工自动备份.json」
+    /// 到用户选的位置（我的 iPhone/iCloud 任意文件夹），书签存该文件，
+    /// 之后自动备份直接覆写、恢复直接读它。旧文件夹书签兼容保留。
+    private func pickBackupFile() {
+        let existing = documentsDir.appendingPathComponent(backupName)
+        let source: URL
+        if FileManager.default.fileExists(atPath: existing.path) {
+            // 复制一份作导出源，避免移动走本机默认备份
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(backupName)
+            try? FileManager.default.removeItem(at: tmp)
+            if (try? FileManager.default.copyItem(at: existing, to: tmp)) != nil {
+                source = tmp
+            } else { source = existing }
+        } else {
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(backupName)
+            try? "{}".write(to: tmp, atomically: true, encoding: .utf8)
+            source = tmp
+        }
+        pickingBackupFile = true
+        let picker = UIDocumentPickerViewController(forExporting: [source], asCopy: false)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        present(picker, animated: true)
+    }
 
     private func pickBackupDir() {
         // 文件夹选择：UTType.folder + asCopy:false 返回安全作用域 URL。
@@ -216,16 +252,19 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        reportPickFailed("已取消选择备份文件夹")
+        pickingBackupFile = false
+        reportPickFailed("已取消选择备份位置")
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let isFile = pickingBackupFile
+        pickingBackupFile = false
         guard let url = urls.first else {
-            reportPickFailed("没选上文件夹，请进入要选的文件夹后点右上角「打开」")
+            reportPickFailed("没选上备份位置，请选一个位置后点保存再试")
             return
         }
         guard url.startAccessingSecurityScopedResource() else {
-            reportPickFailed("这个文件夹没授权成功，请换一个子文件夹再试")
+            reportPickFailed("这个位置没授权成功，请换一个位置再试")
             return
         }
         defer { url.stopAccessingSecurityScopedResource() }
@@ -239,12 +278,13 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
                                       includingResourceValuesForKeys: nil,
                                       relativeTo: nil))
         guard let bookmark else {
-            reportPickFailed("这个文件夹保存授权失败，请选「我的 iPhone」或 iCloud 里的子文件夹再试")
+            reportPickFailed("这个位置保存授权失败，请选「我的 iPhone」或 iCloud 里的位置再试")
             return
         }
         let b64 = bookmark.base64EncodedString()
-        let name = url.lastPathComponent.isEmpty ? "自定义文件夹" : url.lastPathComponent
-        let js = "window.__backupDirPicked && window.__backupDirPicked(\(jsString(b64)), \(jsString(name)))"
+        let name = url.lastPathComponent.isEmpty ? (isFile ? backupName : "自定义文件夹") : url.lastPathComponent
+        let cb = isFile ? "__backupFilePicked" : "__backupDirPicked"
+        let js = "window.\(cb) && window.\(cb)(\(jsString(b64)), \(jsString(name)))"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
@@ -269,6 +309,32 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         // 自定义文件夹失效：回退本机 Documents 并明确标记，不静默失败
         let ok = writeDocumentsFile(name: fileName, text: text) != nil
         reportBackup(ok: ok, place: "本机 Documents", customFailed: true)
+    }
+
+    private func autoBackupToCustomFile(bookmarkB64: String, name: String, text: String) {
+        let fileName = name.isEmpty ? backupName : name
+        if let url = resolveBookmark(bookmarkB64) {
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            if coordinatedWrite(text: text, to: url) {
+                reportBackup(ok: true, place: url.lastPathComponent, customFailed: false)
+                return
+            }
+        }
+        let ok = writeDocumentsFile(name: fileName, text: text) != nil
+        reportBackup(ok: ok, place: "本机 Documents", customFailed: true)
+    }
+
+    private func readCustomFileBackup(bookmarkB64: String) -> String {
+        guard let url = resolveBookmark(bookmarkB64) else { return "" }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        var result = ""
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
+            result = (try? String(contentsOf: readURL, encoding: .utf8)) ?? ""
+        }
+        return result
     }
 
     private func readCustomDirBackup(bookmarkB64: String) -> String {

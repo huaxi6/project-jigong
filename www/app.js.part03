@@ -1,3 +1,30 @@
+roj-name">' + esc(p.name) + '</span>'
+    + '<span class="proj-type" style="display:block">' + (p.type === 'team' ? '班组记工' + (p.workers.length ? ' · ' + p.workers.length + '名工人' : '') : '个人记工') + '</span></span>'
+    + '<span class="chev" style="font-size:22px">›</span></button>'
+    + '<div class="proj-actions">'
+    +   '<button class="set" data-act="proj-settings" data-pid="' + p.id + '">⚙ 设置</button>'
+    +   '<button class="btn-outline" data-act="proj-jie" data-pid="' + p.id + '">借支/结算</button>'
+    +   '<button class="btn-primary" data-act="proj-record" data-pid="' + p.id + '">去记工</button>'
+    + '</div></div>';
+}
+function viewProjects() {
+  var leader = state.role === 'leader';
+  if (leader) return viewTeamOverview(); /* 班组长模式：项目页重构为班组总览（方案一） */
+  var list = ui.projTab === 'team'
+    ? state.projects.filter(function (p) { return p.type === 'team'; })
+    : state.projects;
+  var cards = sortedProjects(list).map(projectCardHtml).join('');
+  return '<div class="topbar">'
+    + '<div class="side" style="min-width:118px"><button class="role-switch" data-act="toggle-role">'
+    +   '<span class="swap">⇄</span><span><span class="r1">' + (leader ? '我是班组长' : '我是工人') + '</span><br>'
+    +   '<span class="r2">' + (leader ? '点击切换为工人' : '点击切换为班组长') + '</span></span></button></div>'
+    + '<div class="title">项目管理</div>'
+    + '<div class="side right"><button class="link-btn" data-act="new-project">新建项目</button></div></div>'
+    + '<div class="tabs">'
+    +   '<button data-act="proj-tab" data-v="mine" class="' + (ui.projTab === 'mine' ? 'on' : '') + '">我创建的</button>'
+    +   '<button data-act="proj-tab" data-v="team" class="' + (ui.projTab === 'team' ? 'on' : '') + '">参与的班组</button>'
+    + '</div>'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px 2px">'
     +   '<span style="font-size:15.5px">最多可创建' + MAX_PROJECTS + '个项目（已建' + state.projects.length + '个）</span>'
     +   '<button class="link-btn" data-act="sort-menu">排序</button></div>'
     + '<div class="wrap">' + (cards || '<div class="empty">' + (ui.projTab === 'team'
@@ -655,17 +682,4 @@ function viewMine() {
   var th = currentTheme();
   return '<div class="mine-head"><div class="avatar">' + esc(name.slice(0, 1)) + '</div>'
     + '<div><div class="mine-name">' + esc(name) + '</div>'
-    + '<div class="mine-sub">' + (state.role === 'leader' ? '班组长' : '工人') + ' · 本地记工，数据保存在本机</div></div></div>'
-    + '<div class="wrap">'
-    + '<div class="card" style="padding:4px 16px">'
-    +   '<button class="rowline" data-act="edit-nickname"><span>昵称</span><span class="gray">' + esc(name) + ' <span class="chev">›</span></span></button>'
-    +   '<button class="rowline" data-act="toggle-role"><span>身份</span><span class="gray">' + (state.role === 'leader' ? '班组长' : '工人') + '（点击切换） <span class="chev">›</span></span></button>'
-    +   '<button class="rowline" data-act="theme-open"><span>主题设置</span><span class="gray"><span class="theme-dot" style="background:' + th.primary + '"></span>' + esc(th.name) + ' <span class="chev">›</span></span></button>'
-    +   '<button class="rowline" data-act="export-data"><span>导出备份</span><span class="chev">›</span></button>'
-    +   '<button class="rowline" data-act="import-data"><span>导入备份</span><span class="chev">›</span></button>'
-    +   '<button class="rowline" data-act="auto-backup-now"><span>自动备份<div class="sub">' + esc(autoBackupStatusText()) + '</div></span><span class="chev">›</span></button>'
-    +   '<button class="rowline" data-act="backup-dir-open"><span>备份文件夹<div class="sub">' + esc(backupDirLabel()) + ' / ' + AUTO_BACKUP_NAME + '</div></span><span class="chev">›</span></button>'
-    +   '<button class="rowline" data-act="restore-auto-backup"><span>从自动备份恢复<div class="sub">' + esc(backupDirLabel()) + ' / ' + AUTO_BACKUP_NAME + '</div></span><span class="chev">›</span></button>'
-    + '</div>'
-    + '<div class="card update-box"><div style="font-size:16.5px;font-weight:600">检查更新</div>'
-    +   '<div class="gray" style="font-size:13.5px;margin-top:6px;line-height:1.6">打开 app 会自动检查 GitHub 新版本，有新版弹窗提醒，点立即更新下载覆盖安装，记工数据保留。不用再粘贴更新源了。</div>'
+    + '<div class="mine-sub">' + (state.role === 'leader' ? '班组长' : '工

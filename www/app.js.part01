@@ -1,5 +1,5 @@
 'use strict';
-/* 项目记工 v1.0.22：本地单机记工（日历/统计/项目/我的 + 记工/借支结算）。
+/* 项目记工 v1.0.23：本地单机记工（日历/统计/项目/我的 + 记工/借支结算）。
    数据存 localStorage，覆盖更新保留。核心计算函数在文件前部，可被 node 测试直接 require。 */
 
 /* ================= 核心逻辑（纯函数） ================= */
@@ -54,7 +54,7 @@ function defaultStd(kind) {
     ? { hours: 8, price: 260, otHours: 6, otMode: 'gong', otHourPrice: round2(260 / 6) }
     : { hours: 8, price: 500, otHours: 6, otMode: 'gong', otHourPrice: round2(500 / 6) };
 }
-/* 全新安装/清空后预置项目名（v1.0.22 改为未命名；已有用户数据不改名） */
+/* 全新安装/清空后预置项目名（v1.0.23 改为未命名；已有用户数据不改名） */
 var DEFAULT_PROJECT_NAME = '未命名';
 function makeProject(name, type, now) {
   return {
@@ -416,7 +416,7 @@ function buildPdfFromJpegs(images) {
 
 /* ---------- GitHub 更新检查（纯函数） ---------- */
 var GITHUB_REPO = 'huaxi6/project-jigong';
-var APP_VERSION = '1.0.22';
+var APP_VERSION = '1.0.23';
 function parseVersion(v) {
   var m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -455,7 +455,14 @@ function shouldPromptUpdate(current, latest, snooze, today) {
   return true;
 }
 
-/* 状态归一化/迁移：只补缺字段与名册同步，绝不改已有项目名与记录（v1.0.22） */
+/* 自定义备份位置显示名：安卓文件 URI 优先，其次旧版/iOS 文件夹 URI，未设置=下载文件夹 */
+function backupPlaceLabelFor(s) {
+  if (!s) return '下载文件夹';
+  if (s.backupFileUri) return s.backupFileName || '记工自动备份.json';
+  if (s.backupDirUri) return (s.backupDirName || '自定义文件夹') + ' / 记工自动备份.json';
+  return '下载文件夹 / 记工自动备份.json';
+}
+/* 状态归一化/迁移：只补缺字段与名册同步，绝不改已有项目名与记录（v1.0.23） */
 function normalizeState(s) {
   if (!s || !Array.isArray(s.projects) || !Array.isArray(s.records)) return null;
   if (typeof s.calProjectId !== 'string') s.calProjectId = '';
@@ -466,6 +473,9 @@ function normalizeState(s) {
   /* 自定义备份文件夹（SAF 目录 URI+显示名）；换机导入后 URI 可能失效，写入时回退下载文件夹 */
   if (typeof s.backupDirUri !== 'string') s.backupDirUri = '';
   if (typeof s.backupDirName !== 'string') s.backupDirName = '';
+  /* 安卓自定义备份文件 URI（v1.0.23 ACTION_CREATE_DOCUMENT 选位置建文件） */
+  if (typeof s.backupFileUri !== 'string') s.backupFileUri = '';
+  if (typeof s.backupFileName !== 'string') s.backupFileName = '';
   /* 工人名册（v1.0.16）：全局名册 teamWorkers[{name,note}] 与各项目 workers 名单同步；
      旧数据只有项目内名单，迁移时并入名册（同名合并），不丢人 */
   var roster = [], seen = {};
@@ -500,7 +510,7 @@ if (typeof module !== 'undefined' && module.exports) {
     THEMES: THEMES, themeById: themeById, themeVars: themeVars, mixWhite: mixWhite,
     buildPdfFromJpegs: buildPdfFromJpegs,
     GITHUB_REPO: GITHUB_REPO, APP_VERSION: APP_VERSION, DEFAULT_PROJECT_NAME: DEFAULT_PROJECT_NAME,
-    normalizeState: normalizeState,
+    normalizeState: normalizeState, backupPlaceLabelFor: backupPlaceLabelFor,
     parseVersion: parseVersion, compareVersion: compareVersion,
     pickReleaseAsset: pickReleaseAsset, parseGithubRelease: parseGithubRelease,
     shouldPromptUpdate: shouldPromptUpdate
@@ -614,16 +624,15 @@ function load() {
   /* 主/备份键都读不出：若曾经有过数据或自动备份过，提示引导恢复，不静默当新装 */
   if (raw || bakRaw || loadMeta().lastAutoBackupAt) dataLostSuspect = true;
   var p = makeProject(DEFAULT_PROJECT_NAME, 'personal');
-  return { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', teamWorkers: [], projects: [p], records: [] };
+  return { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', backupFileUri: '', backupFileName: '', teamWorkers: [], projects: [p], records: [] };
 }
 /* 自动备份（v1.0.15）：数据变更防抖 2 秒后把完整备份 JSON 写到手机
    「下载」文件夹固定文件（原生 MediaStore 同名覆盖），失败静默，
    状态记在 meta 供「我的」页显示。 */
 var autoBackupTimer = 0, autoBackupManual = false, suppressAutoBackupOnce = false;
-/* 自定义备份文件夹显示名；未设置=默认下载文件夹 */
-function backupDirLabel() {
-  return state.backupDirUri ? (state.backupDirName || '自定义文件夹') : '下载文件夹';
-}
+/* 自定义备份位置显示名；未设置=默认下载文件夹 */
+function backupDirLabel() { return backupPlaceLabelFor(state); }
+function hasCustomBackup() { return !!(state.backupFileUri || state.backupDirUri); }
 function scheduleAutoBackup() {
   if (dataLostSuspect) return; /* 数据疑似丢失未处理前不覆盖旧自动备份 */
   clearTimeout(autoBackupTimer);
@@ -631,7 +640,13 @@ function scheduleAutoBackup() {
 }
 function doAutoBackup(manual) {
   var text = JSON.stringify(state, null, 2);
-  window.__lastAutoBackup = { name: AUTO_BACKUP_NAME, text: text, dirUri: state.backupDirUri || '' };
+  window.__lastAutoBackup = { name: AUTO_BACKUP_NAME, text: text, dirUri: state.backupDirUri || '', fileUri: state.backupFileUri || '' };
+  if (window.AndroidBridge && state.backupFileUri && AndroidBridge.autoBackupToFile) {
+    /* 安卓自定义备份文件：直接覆写所选文件；文件被删/授权失效时原生
+       自动回退下载文件夹并标 customFailed，不静默失败 */
+    autoBackupManual = !!manual;
+    try { AndroidBridge.autoBackupToFile(state.backupFileUri, AUTO_BACKUP_NAME, text); return; } catch (e) {}
+  }
   if (window.AndroidBridge && state.backupDirUri && AndroidBridge.autoBackupToDir) {
     /* 自定义文件夹：原生写入所选目录同名覆盖；文件夹被删/授权失效时
        原生自动回退下载文件夹并在结果里标 customFailed，不静默失败 */
@@ -654,7 +669,7 @@ window.__autoBackupResult = function (ok, place, customFailed) {
   try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
   if (autoBackupManual) {
     toast(ok ? (customFailed
-      ? '自定义备份文件夹失效，已改存「下载」文件夹，请重新选择备份文件夹'
+      ? '自定义备份位置失效，已改存「下载」文件夹，请重新选择备份位置'
       : '已备份到「' + meta.lastAutoBackupPlace + '」')
       : '备份失败，请稍后再试');
   }
@@ -664,18 +679,32 @@ window.__autoBackupResult = function (ok, place, customFailed) {
 /* 系统文件夹选择器选完回调（原生 SAF 持久授权后调用）；取消不回调 */
 window.__backupDirPicked = function (uri, name) {
   if (!uri) return;
+  state.backupFileUri = ''; state.backupFileName = '';
   state.backupDirUri = String(uri);
   state.backupDirName = String(name || '自定义文件夹');
   var meta = loadMeta(); meta.lastAutoBackupDirFailed = false;
   try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
   save(); /* 保存设置并触发一次自动备份写入新文件夹验证 */
   closeSheet(); render();
-  toast('备份文件夹已设为「' + state.backupDirName + '」');
+  toast('备份位置已设为「' + state.backupDirName + '」');
 };
-/* 原生选文件夹失败回调（iOS 书签失败/安卓授权失败）：明确提示，不静默像没选中 */
+/* 安卓选备份文件回调（ACTION_CREATE_DOCUMENT 建文件+持久授权后调用） */
+window.__backupFilePicked = function (uri, name) {
+  if (!uri) return;
+  state.backupFileUri = String(uri);
+  state.backupFileName = String(name || AUTO_BACKUP_NAME);
+  state.backupDirUri = ''; state.backupDirName = '';
+  var meta = loadMeta(); meta.lastAutoBackupDirFailed = false;
+  try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
+  save(); /* 保存设置并触发一次自动备份写入新文件验证 */
+  closeSheet(); render();
+  toast('备份位置已设为「' + state.backupFileName + '」');
+};
+/* 原生选择失败回调（取消/授权失败）：明确提示，不静默像没选中 */
 window.__backupDirPickFailed = function (msg) {
-  toast(msg || '没选上文件夹，请进入要选的文件夹后点确认按钮再试');
+  toast(msg || '没选上备份位置，请重新选择保存位置再试');
 };
+window.__backupFilePickFailed = window.__backupDirPickFailed;
 function autoBackupStatusText() {
   var meta = loadMeta();
   if (!meta.lastAutoBackupAt) return '尚未备份 · 点按立即备份';
@@ -683,7 +712,7 @@ function autoBackupStatusText() {
   var t = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
   var place = meta.lastAutoBackupPlace || backupDirLabel();
   return (meta.lastAutoBackupOk ? '上次备份 ' : '上次备份失败 ') + t + ' · ' + place
-    + (meta.lastAutoBackupDirFailed ? '（自定义文件夹失效，请重新选择）' : '');
+    + (meta.lastAutoBackupDirFailed ? '（自定义位置失效，请重新选择）' : '');
 }
 function save() {
   var text = JSON.stringify(state);
@@ -705,11 +734,16 @@ function applyImportedState(s, msg) {
   applyTheme();
   save(); closeSheet(); render(); toast(msg);
 }
-/* 从自动备份恢复：优先读自定义备份文件夹，读不到回退下载文件夹并提示；
+/* 从自动备份恢复：优先读自定义备份文件/文件夹，读不到回退下载文件夹并提示；
    都读不到则引导手动选文件 */
 function restoreFromAutoBackup() {
   var text = '', source = '', customFailed = false;
-  if (state.backupDirUri && window.AndroidBridge && AndroidBridge.readAutoBackupFromDir) {
+  if (state.backupFileUri && window.AndroidBridge && AndroidBridge.readAutoBackupFromFile) {
+    try { text = AndroidBridge.readAutoBackupFromFile(state.backupFileUri) || ''; } catch (e) {}
+    if (tryParseState(text)) source = backupDirLabel();
+    else { customFailed = true; text = ''; }
+  }
+  if (!source && state.backupDirUri && window.AndroidBridge && AndroidBridge.readAutoBackupFromDir) {
     try { text = AndroidBridge.readAutoBackupFromDir(state.backupDirUri) || ''; } catch (e) {}
     if (tryParseState(text)) source = backupDirLabel();
     else { customFailed = true; text = ''; }
@@ -722,8 +756,8 @@ function restoreFromAutoBackup() {
   }
   var s = tryParseState(text);
   if (!s) {
-    confirmSheet('从自动备份恢复', '没找到「' + backupDirLabel() + '」里的「' + AUTO_BACKUP_NAME + '」'
-      + (customFailed ? '（自定义备份文件夹可能已被删除或授权失效，建议重新选择备份文件夹）' : '')
+    confirmSheet('从自动备份恢复', '没找到备份位置「' + backupDirLabel() + '」'
+      + (customFailed ? '（自定义备份位置可能已被删除或授权失效，建议重新选择备份位置）' : '')
       + '。可以点「选择备份文件」，手动选择自动备份（或之前导出的备份）导入。',
       '选择备份文件', function () {
         closeSheet();
@@ -732,7 +766,7 @@ function restoreFromAutoBackup() {
     return;
   }
   confirmSheet('从自动备份恢复',
-    (customFailed ? '自定义备份文件夹读不到，已改用下载文件夹里的备份。' : '')
+    (customFailed ? '自定义备份位置读不到，已改用下载文件夹里的备份。' : '')
     + '将用「' + source + '」自动备份里的 ' + s.projects.length + ' 个项目、'
     + s.records.length + ' 条记录覆盖当前数据，确定恢复？', '确定恢复', function () {
     applyImportedState(s, '已从自动备份恢复');
@@ -760,55 +794,3 @@ function rosterNames() {
   var out = [], seen = {};
   (state.teamWorkers || []).forEach(function (w) {
     if (w.name && !seen[w.name]) { seen[w.name] = 1; out.push(w.name); }
-  });
-  state.projects.forEach(function (p) {
-    (p.workers || []).forEach(function (name) {
-      if (name && !seen[name]) { seen[name] = 1; out.push(name); }
-    });
-  });
-  return out;
-}
-function workerNote(name) {
-  var w = (state.teamWorkers || []).filter(function (x) { return x.name === name; })[0];
-  return w ? (w.note || '') : '';
-}
-/* 确保工人进名册（可选同时进某项目名单），记工选人/批量记工共用 */
-function ensureWorker(name, project) {
-  name = String(name || '').trim();
-  if (!name) return;
-  if (!state.teamWorkers.some(function (w) { return w.name === name; }))
-    state.teamWorkers.push({ name: name, note: '' });
-  if (project && project.workers.indexOf(name) < 0) project.workers.push(name);
-}
-function workerProjects(name) {
-  return state.projects.filter(function (p) { return (p.workers || []).indexOf(name) >= 0; });
-}
-/* 日历当前查看项目：null=全部项目；选中项目被删/导入后不存在则自动回退全部 */
-function calProject() {
-  if (!state.calProjectId) return null;
-  var p = projById(state.calProjectId);
-  if (!p) { state.calProjectId = ''; save(); }
-  return p;
-}
-/* 新增记工默认项目：日历选中的项目 > 上次用的项目 > 第一个项目 */
-function defaultFormProjectId() {
-  var cp = calProject();
-  if (cp) return cp.id;
-  if (state.lastProjectId && projById(state.lastProjectId)) return state.lastProjectId;
-  return state.projects[0] && state.projects[0].id;
-}
-function money(n) { return fmtMoney(n, state.hideMoney); }
-var toastTimer = null;
-function toast(msg) {
-  var el = $('#toast'); el.textContent = msg; el.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2200);
-}
-function vibrate() { try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) {} }
-
-/* 农历小字：Intl 中文历法 */
-var lunarDayFmt = null, lunarMonthFmt = null;
-try {
-  lunarDayFmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { day: 'numeric' });
-  lunarMonthFmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { month: 'long' });
-} catch (e) {}

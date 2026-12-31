@@ -84,6 +84,7 @@ public class MainActivity extends Activity {
     private static final String KEY_MANIFEST_URL = "update_manifest_url";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_BACKUP_DIR = 1002;
+    private static final int REQ_BACKUP_FILE = 1003;
 
     // 虚拟 HTTPS 源：请求被 shouldInterceptRequest 拦截并从 assets 返回，
     // 不走真实网络。给页面一个正常 origin，module/localStorage 都可用。
@@ -519,14 +520,17 @@ public class MainActivity extends Activity {
             fileCallback.onReceiveValue(result);
             fileCallback = null;
         }
-        if (requestCode == REQ_BACKUP_DIR) {
+        if (requestCode == REQ_BACKUP_DIR || requestCode == REQ_BACKUP_FILE) {
+            boolean isFile = requestCode == REQ_BACKUP_FILE;
             if (resultCode != RESULT_OK) {
-                // 用户取消/没点「使用此文件夹」：明确提示，不静默像没选中
-                toast("已取消选择备份文件夹");
+                // 用户取消：明确提示，不静默像没选中
+                toast(isFile ? "已取消选择备份位置" : "已取消选择备份文件夹");
                 return;
             }
             if (data == null || data.getData() == null) {
-                reportBackupDirPickFailed("没选上文件夹，请进入要选的文件夹后点底部「使用此文件夹」，再点「允许」");
+                reportBackupDirPickFailed(isFile
+                        ? "没选上备份位置，请选一个位置后点保存再试"
+                        : "没选上文件夹，请进入要选的文件夹后点底部「使用此文件夹」，再点「允许」");
                 return;
             }
             Uri treeUri = data.getData();
@@ -542,13 +546,16 @@ public class MainActivity extends Activity {
                 }
                 getContentResolver().takePersistableUriPermission(treeUri, takeFlags);
             } catch (Throwable e) {
-                reportBackupDirPickFailed("这个文件夹授权没保存成功，请选手机存储里的子文件夹再试");
+                reportBackupDirPickFailed(isFile
+                        ? "这个位置授权没保存成功，请换个位置保存再试"
+                        : "这个文件夹授权没保存成功，请选手机存储里的子文件夹再试");
                 return;
             }
             final String uriStr = treeUri.toString();
-            final String name = treeDisplayName(treeUri);
+            final String name = isFile ? fileDisplayName(treeUri) : treeDisplayName(treeUri);
+            final String cb = isFile ? "__backupFilePicked" : "__backupDirPicked";
             if (webView != null) webView.post(() -> webView.evaluateJavascript(
-                    "window.__backupDirPicked && window.__backupDirPicked("
+                    "window." + cb + " && window." + cb + "("
                             + JSONObject.quote(uriStr) + "," + JSONObject.quote(name) + ")",
                     null));
         }
@@ -579,6 +586,16 @@ public class MainActivity extends Activity {
             if (!tail.trim().isEmpty()) return tail;
         } catch (Throwable ignored) {}
         return "自定义文件夹";
+    }
+
+    /** SAF 文件显示名：查 DISPLAY_NAME，失败回固定备份文件名。 */
+    private String fileDisplayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null
+                    && !c.getString(0).trim().isEmpty()) return c.getString(0);
+        } catch (Throwable ignored) {}
+        return "记工自动备份.json";
     }
 
     private int currentVersionCode() {
@@ -721,7 +738,9 @@ public class MainActivity extends Activity {
 
     /** 历史版本更新日志（每次发布新版时在本列表顶部追加一条）。 */
     private static final String CHANGELOG_HISTORY =
-                        "v1.0.22（2026-12-31）\n"
+                        "v1.0.23（2026-12-31）\n"
+            + "【修复】安卓自定义备份位置选不中：改为选保存位置创建「记工自动备份.json」，下载/Documents 等任意位置可存，之后自动覆写更新\n"
+            + "\nv1.0.22（2026-12-31）\n"
             + "【修复】全新安装预置项目名改为「未命名」（已有数据不改名、记录不动）\n"
             + "【修复】自定义备份文件夹选不中：安卓/iOS 选择步骤写明，授权保存修复，失败明确提示\n"
             + "\nv1.0.21（2026-12-31）\n"
@@ -1169,7 +1188,77 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** 自动备份到自定义文件夹；目录被删/授权失效时回退下载文件夹并标记。 */
+        /** 选备份保存位置（v1.0.23）：ACTION_CREATE_DOCUMENT 让用户选位置
+         *  并创建「记工自动备份.json」，绕开安卓顶层文件夹选择限制
+         *  （Documents/根目录子文件夹在小米上也选不中）。结果经
+         *  __backupFilePicked 回 JS，持久授权该文件 URI。 */
+        @JavascriptInterface
+        public void pickBackupFile() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("application/json");
+                    intent.putExtra(Intent.EXTRA_TITLE, "记工自动备份.json");
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        try {
+                            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                                    DocumentsContract.buildDocumentUri(
+                                            "com.android.externalstorage.documents",
+                                            "primary:Download"));
+                        } catch (Throwable ignored) {}
+                    }
+                    startActivityForResult(intent, REQ_BACKUP_FILE);
+                } catch (Throwable e) {
+                    reportBackupDirPickFailed("打开保存位置选择失败，请重试");
+                }
+            });
+        }
+
+        /** 自动备份覆写自定义备份文件；文件被删/授权失效时回退下载文件夹并标记。 */
+        @JavascriptInterface
+        public void autoBackupToFile(final String fileUri, final String name, final String text) {
+            new Thread(() -> {
+                String place = null;
+                try {
+                    Uri uri = Uri.parse(fileUri);
+                    boolean granted = false;
+                    for (UriPermission perm : getContentResolver().getPersistedUriPermissions()) {
+                        if (perm.getUri().equals(uri) && perm.isWritePermission()) {
+                            granted = true; break;
+                        }
+                    }
+                    if (granted) {
+                        try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+                            if (os != null) {
+                                os.write(text.getBytes(StandardCharsets.UTF_8));
+                                place = fileDisplayName(uri);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                if (place != null) {
+                    reportAutoBackup(true, place, false);
+                } else {
+                    boolean ok = writeDownloadsAutoBackup(name, text);
+                    reportAutoBackup(ok, "下载文件夹", true);
+                }
+            }).start();
+        }
+
+        /** 从自定义备份文件读自动备份；读不到返回空串（JS 再回退下载文件夹）。 */
+        @JavascriptInterface
+        public String readAutoBackupFromFile(String fileUri) {
+            try (InputStream is = getContentResolver().openInputStream(Uri.parse(fileUri))) {
+                if (is != null) return readAll(is);
+            } catch (Throwable ignored) {}
+            return "";
+        }
+
+        /** 自动备份到自定义文件夹（旧版 tree URI 兼容）；目录被删/授权失效时回退下载文件夹并标记。 */
         @JavascriptInterface
         public void autoBackupToDir(final String dirUri, final String name, final String text) {
             new Thread(() -> {

@@ -150,7 +150,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(200);
   const mine = await text('#page');
-  ok(mine.includes('检查更新') && mine.includes('导出备份') && mine.includes('v1.0.22'), '我的页含更新/备份/版本');
+  ok(mine.includes('检查更新') && mine.includes('导出备份') && mine.includes('v1.0.23'), '我的页含更新/备份/版本');
   await shot('10-mine');
 
   /* 数据持久化：刷新后仍在 */
@@ -690,3 +690,4 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
       cols: window.__jigongPdf.pdfColumns(report.showProject, true).map(c => c.key),
       hiddenFilename: hidden.filename, hiddenShowWage: hidden.showWage,
       hiddenCols: window.__jigongPdf.pdfColumns(hidden.showProject, false).map(c => c.key),
+      hidd

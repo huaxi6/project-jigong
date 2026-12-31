@@ -1,3 +1,56 @@
+
+  });
+  state.projects.forEach(function (p) {
+    (p.workers || []).forEach(function (name) {
+      if (name && !seen[name]) { seen[name] = 1; out.push(name); }
+    });
+  });
+  return out;
+}
+function workerNote(name) {
+  var w = (state.teamWorkers || []).filter(function (x) { return x.name === name; })[0];
+  return w ? (w.note || '') : '';
+}
+/* 确保工人进名册（可选同时进某项目名单），记工选人/批量记工共用 */
+function ensureWorker(name, project) {
+  name = String(name || '').trim();
+  if (!name) return;
+  if (!state.teamWorkers.some(function (w) { return w.name === name; }))
+    state.teamWorkers.push({ name: name, note: '' });
+  if (project && project.workers.indexOf(name) < 0) project.workers.push(name);
+}
+function workerProjects(name) {
+  return state.projects.filter(function (p) { return (p.workers || []).indexOf(name) >= 0; });
+}
+/* 日历当前查看项目：null=全部项目；选中项目被删/导入后不存在则自动回退全部 */
+function calProject() {
+  if (!state.calProjectId) return null;
+  var p = projById(state.calProjectId);
+  if (!p) { state.calProjectId = ''; save(); }
+  return p;
+}
+/* 新增记工默认项目：日历选中的项目 > 上次用的项目 > 第一个项目 */
+function defaultFormProjectId() {
+  var cp = calProject();
+  if (cp) return cp.id;
+  if (state.lastProjectId && projById(state.lastProjectId)) return state.lastProjectId;
+  return state.projects[0] && state.projects[0].id;
+}
+function money(n) { return fmtMoney(n, state.hideMoney); }
+var toastTimer = null;
+function toast(msg) {
+  var el = $('#toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2200);
+}
+function vibrate() { try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) {} }
+
+/* 农历小字：Intl 中文历法 */
+var lunarDayFmt = null, lunarMonthFmt = null;
+try {
+  lunarDayFmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { day: 'numeric' });
+  lunarMonthFmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { month: 'long' });
+} catch (e) {}
 var LUNAR_DAYS = ['', '初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十',
   '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十',
   '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
@@ -732,30 +785,4 @@ function sortedProjects(list) {
 function projectCardHtml(p) {
   return '<div class="card">'
     + '<button class="proj-head-btn" data-act="proj-table" data-pid="' + p.id + '">'
-    + '<span><span class="proj-name">' + esc(p.name) + '</span>'
-    + '<span class="proj-type" style="display:block">' + (p.type === 'team' ? '班组记工' + (p.workers.length ? ' · ' + p.workers.length + '名工人' : '') : '个人记工') + '</span></span>'
-    + '<span class="chev" style="font-size:22px">›</span></button>'
-    + '<div class="proj-actions">'
-    +   '<button class="set" data-act="proj-settings" data-pid="' + p.id + '">⚙ 设置</button>'
-    +   '<button class="btn-outline" data-act="proj-jie" data-pid="' + p.id + '">借支/结算</button>'
-    +   '<button class="btn-primary" data-act="proj-record" data-pid="' + p.id + '">去记工</button>'
-    + '</div></div>';
-}
-function viewProjects() {
-  var leader = state.role === 'leader';
-  if (leader) return viewTeamOverview(); /* 班组长模式：项目页重构为班组总览（方案一） */
-  var list = ui.projTab === 'team'
-    ? state.projects.filter(function (p) { return p.type === 'team'; })
-    : state.projects;
-  var cards = sortedProjects(list).map(projectCardHtml).join('');
-  return '<div class="topbar">'
-    + '<div class="side" style="min-width:118px"><button class="role-switch" data-act="toggle-role">'
-    +   '<span class="swap">⇄</span><span><span class="r1">' + (leader ? '我是班组长' : '我是工人') + '</span><br>'
-    +   '<span class="r2">' + (leader ? '点击切换为工人' : '点击切换为班组长') + '</span></span></button></div>'
-    + '<div class="title">项目管理</div>'
-    + '<div class="side right"><button class="link-btn" data-act="new-project">新建项目</button></div></div>'
-    + '<div class="tabs">'
-    +   '<button data-act="proj-tab" data-v="mine" class="' + (ui.projTab === 'mine' ? 'on' : '') + '">我创建的</button>'
-    +   '<button data-act="proj-tab" data-v="team" class="' + (ui.projTab === 'team' ? 'on' : '') + '">参与的班组</button>'
-    + '</div>'
-    + '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px 2px">'
+    + '<span><span class="p
