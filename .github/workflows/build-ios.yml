@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-ipa:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -53,9 +53,14 @@ jobs:
           name: project-jigong-ipa
           path: project-jigong-v*.ipa
 
-      - name: Attach to Release (tag builds)
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Attach to Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "${GITHUB_REF_NAME}" project-jigong-v*.ipa --clobber
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG=$(gh release view --json tagName -q .tagName)
+          fi
+          echo "Uploading IPA to release ${TAG}"
+          gh release upload "${TAG}" project-jigong-v*.ipa --clobber
