@@ -1,0 +1,61 @@
+name: Build iOS IPA (unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Copy www into iOS app
+        run: |
+          python3 tools/reassemble.py
+          python3 tools/restore-icons.py
+          rm -rf ios/ProjectJigong/www
+          cp -R www ios/ProjectJigong/www
+
+      - name: Build unsigned app
+        run: |
+          xcodebuild \
+            -project ios/ProjectJigong.xcodeproj \
+            -target ProjectJigong \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build-ios \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          APP=$(find build-ios -name "ProjectJigong.app" -type d | head -1)
+          echo "APP=$APP"
+          test -n "$APP"
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          rm -rf Payload
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry "project-jigong-v${VERSION}.ipa" Payload
+          ls -la "project-jigong-v${VERSION}.ipa"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: project-jigong-ipa
+          path: project-jigong-v*.ipa
+
+      - name: Attach to Release (tag builds)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${GITHUB_REF_NAME}" project-jigong-v*.ipa --clobber
