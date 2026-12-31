@@ -1,3 +1,46 @@
+function openFlow(title, filterFn, isRestore) {
+  if (isRestore) currentScreen = { type: 'flow', title: title, filterFn: filterFn };
+  else pushScreen({ type: 'flow', title: title, filterFn: filterFn });
+  var list = state.records.filter(filterFn).slice()
+    .sort(function (a, b) { return b.date.localeCompare(a.date) || b.createdAt - a.createdAt; });
+  var html = '', lastDate = '';
+  list.forEach(function (r) {
+    if (r.date !== lastDate) { lastDate = r.date; html += '<div class="flow-date">' + r.date + (r.date === todayStr() ? ' · 今天' : '') + '</div>'; }
+    html += flowItemHtml(r);
+  });
+  $('#overlay').innerHTML =
+    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="close-overlay">‹</button>'
+    + '<div class="title" style="flex:1;text-align:center;font-size:19px;font-weight:700">' + esc(title) + '</div>'
+    + '<div style="width:40px"></div></div></div>'
+    + '<div class="ov-body">' + (html || '<div class="empty">暂无记录<br>点底部 + 记一笔</div>')
+    + '<div class="gray" style="text-align:center;font-size:13px;padding:14px">点任意一条可修改或删除</div></div>';
+  $('#overlay').classList.add('show');
+  ui.overlay = 'flow';
+}
+function tableDetail(r) {
+  var parts = [];
+  if (r.worker) parts.push(r.worker);
+  if (r.kind === 'dian' || r.kind === 'bao')
+    parts.push('上班' + fmtNum(r.workGong) + '个工' + (r.otHours ? ' · 加班' + fmtNum(r.otHours) + '小时' : ''));
+  else if (r.kind === 'rest') parts.push('休息' + (r.restType ? ' · ' + r.restType : ''));
+  else if (r.kind === 'liang')
+    parts.push((r.name || '工量') + ' ' + fmtNum(r.qty) + (r.unit || '') + '×' + fmtNum(r.unitPrice) + '元');
+  else parts.push(r.category || '—');
+  if (r.note) parts.push(r.note);
+  if (r.photo) parts.push('📷');
+  return parts.join(' · ');
+}
+function openProjectTable(pid, kind, isRestore) {
+  var p = projById(pid); if (!p) return;
+  kind = kind || '';
+  if (isRestore) currentScreen = { type: 'table', pid: pid, kind: kind };
+  else pushScreen({ type: 'table', pid: pid, kind: kind });
+  var sum = summarize(state.records, state.projects, { projectId: pid });
+  var list = state.records.filter(function (r) {
+      return r.projectId === pid && (!kind || r.kind === kind);
+    }).slice().sort(function (a, b) { return b.date.localeCompare(a.date) || b.createdAt - a.createdAt; });
+  var chips = [['', '全部']].concat(Object.keys(KIND_LABEL).map(function (k) { return [k, KIND_LABEL[k]]; }))
+    .map(function (c) {
       return '<button class="chip' + (kind === c[0] ? ' on' : '') + '" data-act="table-kind" data-v="' + c[0]
         + '" data-pid="' + pid + '">' + c[1] + '</button>';
     }).join('');
@@ -555,11 +598,14 @@ document.addEventListener('click', function (ev) {
     case 'backup-dir-open': {
       var isIos = !!(window.AndroidBridge && AndroidBridge.isIOS)
         || /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
-      var guide = '点「选择保存位置」后，在系统文件界面选一个位置（下载、Documents、我的 iPhone、iCloud 或任意文件夹都可以），文件名已填好「记工自动备份.json」，点保存（或移动到此处）确认即可。之后自动备份会直接更新这个文件，不再受文件夹选择限制。';
+      var guide = isIos
+        ? '点「选择保存位置」后，在系统文件界面进入任意文件夹（我的 iPhone、iCloud 各目录都可以，也可新建文件夹），点「移动到此处」确认，备份文件「记工自动备份.json」就存那里，之后自动更新。'
+        : '备份可以存到手机任意位置：点「选择任意文件夹」在 app 里浏览全部文件夹（下载、Documents、微信目录等），进入或新建任意文件夹后点「备份到此文件夹」即可，之后自动更新那里的「记工自动备份.json」。第一次需打开一次「所有文件访问」权限。';
       openSheet(sheetHead('备份位置') + '<div class="sh-body">'
         + '<div class="gray" style="font-size:13.5px;line-height:1.6;margin:2px 0 10px">' + guide + '</div>'
-        + '<button class="menu-item" data-act="backup-dir-pick"><span>' + (isIos ? '选择文件夹…' : '选择保存位置…') + '</span>'
+        + '<button class="menu-item" data-act="' + (isIos ? 'backup-dir-pick' : 'backup-browse') + '"><span>' + (isIos ? '选择保存位置…' : '选择任意文件夹…') + '</span>'
         + (hasCustomBackup() ? '<span class="tick">✓</span>' : '') + '</button>'
+        + (isIos ? '' : '<button class="menu-item" data-act="backup-dir-pick"><span>用系统选择器选保存位置…</span></button>')
         + '<button class="menu-item" data-act="backup-dir-default"><span>使用默认下载文件夹</span>'
         + (!hasCustomBackup() ? '<span class="tick">✓</span>' : '') + '</button>'
         + '</div>');
@@ -575,9 +621,27 @@ document.addEventListener('click', function (ev) {
       } else toast('在 app 里打开才能选择备份位置');
       break;
     }
+    case 'backup-browse': openBackupBrowser(state.backupDirPath || ''); break;
+    case 'backup-browse-dir': openBackupBrowser(v); break;
+    case 'backup-grant':
+      if (window.AndroidBridge && AndroidBridge.requestAllFilesAccess) {
+        try { AndroidBridge.requestAllFilesAccess(); } catch (e) { toast('打开权限设置失败'); }
+      } else toast('在 app 里打开才能授权');
+      break;
+    case 'backup-mkdir':
+      inputSheet('新建文件夹', '在「' + browsePath + '」里新建', '', '文件夹名称', function (val) {
+        if (!val) { openBackupBrowser(browsePath); return; }
+        var okMk = false;
+        try { okMk = !!(window.AndroidBridge && AndroidBridge.makeStorageDir && AndroidBridge.makeStorageDir(browsePath, val)); } catch (e) {}
+        toast(okMk ? '已新建「' + val + '」' : '新建失败，换个名字试试');
+        openBackupBrowser(okMk ? (browsePath.replace(/\/+$/, '') + '/' + val) : browsePath);
+      });
+      break;
+    case 'backup-use-dir': window.__backupPathPicked(browsePath); break;
     case 'backup-dir-default':
       state.backupDirUri = ''; state.backupDirName = '';
       state.backupFileUri = ''; state.backupFileName = '';
+      state.backupDirPath = '';
       save(); closeSheet(); render(); toast('已恢复默认下载文件夹');
       break;
     case 'restore-auto-backup': restoreFromAutoBackup(); break;
@@ -606,13 +670,13 @@ document.addEventListener('click', function (ev) {
       break;
     case 'show-changelog':
       if (window.AndroidBridge && AndroidBridge.showChangelog) AndroidBridge.showChangelog();
-      else toast('v1.0.23 安卓备份位置改选保存位置，绕开文件夹选择限制');
+      else toast('v1.0.24 备份位置可任意选择：内置文件夹浏览器选任意目录');
       break;
     case 'clear-data':
       confirmSheet('清空全部数据', '将删除全部项目和记工记录，不能恢复。建议先导出备份。确定清空？', '确定清空', function () {
         confirmSheet('再次确认', '真的要清空全部数据吗？', '清空', function () {
           var p = makeProject(DEFAULT_PROJECT_NAME, 'personal');
-          state = { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', backupFileUri: '', backupFileName: '', teamWorkers: [], projects: [p], records: [] }; ui.statsProjId = ''; ui.statsWorker = '';
+          state = { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', backupFileUri: '', backupFileName: '', backupDirPath: '', teamWorkers: [], projects: [p], records: [] }; ui.statsProjId = ''; ui.statsWorker = '';
           applyTheme();
           suppressAutoBackupOnce = true; /* 清空不覆盖下载文件夹里的自动备份，留作后悔药 */
           save(); closeSheet(); render(); toast('已清空（自动备份文件保留，可恢复）');

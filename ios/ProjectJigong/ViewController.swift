@@ -232,6 +232,7 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         picker.delegate = self
         picker.allowsMultipleSelection = false
         picker.shouldShowFileExtensions = true
+        picker.directoryURL = nil // 不预设目录：我的 iPhone/iCloud 任意文件夹可进、可新建
         present(picker, animated: true)
     }
 

@@ -382,23 +382,23 @@ eq(L.compareVersion('1.0.21', '1.0.20'), 1, '版本比较新版大');
 eq(L.compareVersion('v1.0.20', '1.0.21'), -1, '版本比较旧版小');
 eq(L.compareVersion('1.0.21', 'v1.0.21'), 0, '版本比较相等');
 eq(L.compareVersion('1.1.0', '1.0.99'), 1, '版本比较次版本');
-const rel = { tag_name: 'v1.0.23', body: '【新增】测试日志', html_url: 'https://github.com/huaxi6/project-jigong/releases/tag/v1.0.23',
-  assets: [{ name: 'project-jigong-v1.0.23.apk', browser_download_url: 'https://x/apk' },
-           { name: 'project-jigong-v1.0.23.ipa', browser_download_url: 'https://x/ipa' }] };
+const rel = { tag_name: 'v1.0.24', body: '【新增】测试日志', html_url: 'https://github.com/huaxi6/project-jigong/releases/tag/v1.0.24',
+  assets: [{ name: 'project-jigong-v1.0.24.apk', browser_download_url: 'https://x/apk' },
+           { name: 'project-jigong-v1.0.24.ipa', browser_download_url: 'https://x/ipa' }] };
 eq(L.parseGithubRelease(rel, 'android').downloadUrl, 'https://x/apk', '安卓选APK资产');
 eq(L.parseGithubRelease(rel, 'ios').downloadUrl, 'https://x/ipa', 'iOS选IPA资产');
-eq(L.parseGithubRelease(rel, 'android').version, '1.0.23', 'Release版本解析去v');
-ok(L.shouldPromptUpdate('1.0.22', L.parseGithubRelease(rel, 'android'), null, '2026-12-31'), '有新版应弹窗');
-ok(!L.shouldPromptUpdate('1.0.23', L.parseGithubRelease(rel, 'android'), null, '2026-12-31'), '同版不弹窗');
+eq(L.parseGithubRelease(rel, 'android').version, '1.0.24', 'Release版本解析去v');
+ok(L.shouldPromptUpdate('1.0.23', L.parseGithubRelease(rel, 'android'), null, '2026-12-31'), '有新版应弹窗');
+ok(!L.shouldPromptUpdate('1.0.24', L.parseGithubRelease(rel, 'android'), null, '2026-12-31'), '同版不弹窗');
 ok(!L.shouldPromptUpdate('1.0.21', L.parseGithubRelease(rel, 'android'),
-  { version: '1.0.23', date: '2026-12-31' }, '2026-12-31'), '点稍后当天不重复弹');
+  { version: '1.0.24', date: '2026-12-31' }, '2026-12-31'), '点稍后当天不重复弹');
 ok(L.shouldPromptUpdate('1.0.22', L.parseGithubRelease(rel, 'android'),
-  { version: '1.0.23', date: '2026-12-30' }, '2026-12-31'), '稍后次日再弹');
+  { version: '1.0.24', date: '2026-12-30' }, '2026-12-31'), '稍后次日再弹');
 eq(L.parseGithubRelease({ tag_name: 'nightly' }, 'android'), null, '非版本tag忽略');
 
 /* v1.0.23 全新安装预置项目名 + 老数据不改名 */
 eq(L.DEFAULT_PROJECT_NAME, '未命名', '全新安装预置项目名为未命名');
-eq(L.APP_VERSION, '1.0.23', '版本号1.0.22');
+eq(L.APP_VERSION, '1.0.24', '版本号1.0.24');
 const oldState = { role: 'leader', projects: [
     { id: 'a', name: '银川1', type: 'team', workers: ['张师傅'] },
     { id: 'b', name: '银川1', type: 'personal', workers: [] }],
@@ -408,9 +408,9 @@ eq(migrated.projects[0].name, '银川1', '老数据班组项目名不改');
 eq(migrated.projects[1].name, '银川1', '老数据工人项目名不改');
 eq(migrated.records.length, 1, '老数据记录保留');
 eq(migrated.records[0].amount, 500, '老数据记录金额不动');
-ok(L.shouldPromptUpdate('1.0.22', L.parseGithubRelease(
-  { tag_name: 'v1.0.23', assets: rel.assets }, 'android'), null, '2026-12-31'),
-  'v1.0.21收到v1.0.23弹窗');
+ok(L.shouldPromptUpdate('1.0.23', L.parseGithubRelease(
+  { tag_name: 'v1.0.24', assets: rel.assets }, 'android'), null, '2026-12-31'),
+  'v1.0.23收到v1.0.24弹窗');
 
 /* v1.0.23 自定义备份位置：文件 URI 优先、旧文件夹兼容、默认下载 */
 const bkFile = L.normalizeState({ projects: [], records: [], backupFileUri: 'content://doc/1', backupFileName: '记工自动备份.json', backupDirUri: 'content://tree/old', backupDirName: '旧文件夹' });
@@ -422,4 +422,9 @@ const bkOld = L.normalizeState({ projects: [], records: [], backupDirUri: 'conte
 eq(bkOld.backupFileUri, '', '老数据补空备份文件URI');
 eq(bkOld.backupDirUri, 'content://tree/old', '老数据文件夹URI不丢');
 
+/* v1.0.24 任意文件夹路径优先于文件/旧文件夹 */
+const bkPath = L.normalizeState({ projects: [], records: [], backupDirPath: '/storage/emulated/0/Tencent/记工', backupFileUri: 'content://doc/1' });
+eq(bkPath.backupDirPath, '/storage/emulated/0/Tencent/记工', '任意路径保留');
+eq(L.backupPlaceLabelFor(bkPath), '/storage/emulated/0/Tencent/记工/记工自动备份.json', '任意路径标签优先');
+eq(L.normalizeState({ projects: [], records: [] }).backupDirPath, '', '老数据补空任意路径');
 console.log(`逻辑测试全部通过：${n} 条断言`);

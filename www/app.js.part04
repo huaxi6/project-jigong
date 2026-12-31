@@ -1,4 +1,70 @@
-人') + ' · 本地记工，数据保存在本机</div></div></div>'
+    + (batchPdf.selected.length ? '生成 ' + batchPdf.selected.length + ' 份 PDF' : '先选工人')
+    + '</button></div>');
+}
+function generateBatchPdfs() {
+  collectBatchPdf();
+  if (batchPdfGenerating) return;
+  var list = batchPdf.selected.slice();
+  if (!list.length) { toast('先选工人'); return; }
+  var proj = projById(batchPdf.projectId);
+  if (!proj) { toast('请选择项目'); return; }
+  var showWage = batchPdf.showWage, y = batchPdf.y, m = batchPdf.m, pid = batchPdf.projectId;
+  state.lastPdfShowWage = showWage;
+  state.lastBatchProjectId = pid;
+  save();
+  batchPdfGenerating = true;
+  closeSheet();
+  var files = [], failures = [];
+  function step(i) {
+    if (i >= list.length) { finish(); return; }
+    toast('正在生成 ' + (i + 1) + '/' + list.length + '：' + list[i]);
+    setTimeout(function () {
+      try {
+        var report = buildWorkerReportFor(showWage, pid, list[i], y, m);
+        files.push({ name: report.filename, base64: bytesToBase64(generatePdfBytes(report)) });
+      } catch (e) { failures.push(list[i]); }
+      step(i + 1);
+    }, 30);
+  }
+  function finish() {
+    batchPdfGenerating = false;
+    if (files.length) {
+      try {
+        if (files.length === 1 && window.AndroidBridge && AndroidBridge.sharePdf) {
+          AndroidBridge.sharePdf(files[0].name, files[0].base64);
+        } else if (window.AndroidBridge && AndroidBridge.sharePdfs) {
+          AndroidBridge.sharePdfs(JSON.stringify(files));
+        } else if (window.AndroidBridge && AndroidBridge.sharePdf) {
+          files.forEach(function (f) { AndroidBridge.sharePdf(f.name, f.base64); });
+        } else {
+          files.forEach(function (f, idx) {
+            setTimeout(function () {
+              var bin = atob(f.base64), bytes = new Uint8Array(bin.length);
+              for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              var a = document.createElement('a');
+              a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+              a.download = f.name; a.click();
+              setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+            }, idx * 350);
+          });
+        }
+      } catch (e) { failures.push('分享'); }
+    }
+    toast(files.length
+      ? '已生成 ' + files.length + ' 份 PDF' + (failures.length ? '，失败：' + failures.join('、') : '')
+      : 'PDF 生成失败：' + failures.join('、'));
+  }
+  step(0);
+}
+
+/* ---------- 我的页 ---------- */
+function viewMine() {
+  var name = state.nickname || '工友';
+  var ver = (window.AndroidBridge && AndroidBridge.getVersion) ? AndroidBridge.getVersion() : APP_VERSION;
+  var th = currentTheme();
+  return '<div class="mine-head"><div class="avatar">' + esc(name.slice(0, 1)) + '</div>'
+    + '<div><div class="mine-name">' + esc(name) + '</div>'
+    + '<div class="mine-sub">' + (state.role === 'leader' ? '班组长' : '工人') + ' · 本地记工，数据保存在本机</div></div></div>'
     + '<div class="wrap">'
     + '<div class="card" style="padding:4px 16px">'
     +   '<button class="rowline" data-act="edit-nickname"><span>昵称</span><span class="gray">' + esc(name) + ' <span class="chev">›</span></span></button>'
@@ -601,46 +667,3 @@ function flowItemHtml(r) {
     + '<span class="amt ' + (green ? 'green' : 'blue') + '">' + (r.kind === 'rest' ? '休' : '¥' + money(r.amount)) + '</span>'
     + '<span class="chev">›</span></button>';
 }
-function openFlow(title, filterFn, isRestore) {
-  if (isRestore) currentScreen = { type: 'flow', title: title, filterFn: filterFn };
-  else pushScreen({ type: 'flow', title: title, filterFn: filterFn });
-  var list = state.records.filter(filterFn).slice()
-    .sort(function (a, b) { return b.date.localeCompare(a.date) || b.createdAt - a.createdAt; });
-  var html = '', lastDate = '';
-  list.forEach(function (r) {
-    if (r.date !== lastDate) { lastDate = r.date; html += '<div class="flow-date">' + r.date + (r.date === todayStr() ? ' · 今天' : '') + '</div>'; }
-    html += flowItemHtml(r);
-  });
-  $('#overlay').innerHTML =
-    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="close-overlay">‹</button>'
-    + '<div class="title" style="flex:1;text-align:center;font-size:19px;font-weight:700">' + esc(title) + '</div>'
-    + '<div style="width:40px"></div></div></div>'
-    + '<div class="ov-body">' + (html || '<div class="empty">暂无记录<br>点底部 + 记一笔</div>')
-    + '<div class="gray" style="text-align:center;font-size:13px;padding:14px">点任意一条可修改或删除</div></div>';
-  $('#overlay').classList.add('show');
-  ui.overlay = 'flow';
-}
-function tableDetail(r) {
-  var parts = [];
-  if (r.worker) parts.push(r.worker);
-  if (r.kind === 'dian' || r.kind === 'bao')
-    parts.push('上班' + fmtNum(r.workGong) + '个工' + (r.otHours ? ' · 加班' + fmtNum(r.otHours) + '小时' : ''));
-  else if (r.kind === 'rest') parts.push('休息' + (r.restType ? ' · ' + r.restType : ''));
-  else if (r.kind === 'liang')
-    parts.push((r.name || '工量') + ' ' + fmtNum(r.qty) + (r.unit || '') + '×' + fmtNum(r.unitPrice) + '元');
-  else parts.push(r.category || '—');
-  if (r.note) parts.push(r.note);
-  if (r.photo) parts.push('📷');
-  return parts.join(' · ');
-}
-function openProjectTable(pid, kind, isRestore) {
-  var p = projById(pid); if (!p) return;
-  kind = kind || '';
-  if (isRestore) currentScreen = { type: 'table', pid: pid, kind: kind };
-  else pushScreen({ type: 'table', pid: pid, kind: kind });
-  var sum = summarize(state.records, state.projects, { projectId: pid });
-  var list = state.records.filter(function (r) {
-      return r.projectId === pid && (!kind || r.kind === kind);
-    }).slice().sort(function (a, b) { return b.date.localeCompare(a.date) || b.createdAt - a.createdAt; });
-  var chips = [['', '全部']].concat(Object.keys(KIND_LABEL).map(function (k) { return [k, KIND_LABEL[k]]; }))
-    .map(function (c) {

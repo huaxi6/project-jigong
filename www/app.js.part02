@@ -1,4 +1,73 @@
-
+  if (state.lastProjectId && !projById(state.lastProjectId)) state.lastProjectId = '';
+  ui.statsProjId = ''; ui.statsWorker = '';
+  applyTheme();
+  save(); closeSheet(); render(); toast(msg);
+}
+/* 从自动备份恢复：优先读自定义备份文件/文件夹，读不到回退下载文件夹并提示；
+   都读不到则引导手动选文件 */
+function restoreFromAutoBackup() {
+  var text = '', source = '', customFailed = false;
+  if (state.backupDirPath && window.AndroidBridge && AndroidBridge.readAutoBackupFromPath) {
+    try { text = AndroidBridge.readAutoBackupFromPath(state.backupDirPath) || ''; } catch (e) {}
+    if (tryParseState(text)) source = backupDirLabel();
+    else { customFailed = true; text = ''; }
+  }
+  if (!source && state.backupFileUri && window.AndroidBridge && AndroidBridge.readAutoBackupFromFile) {
+    try { text = AndroidBridge.readAutoBackupFromFile(state.backupFileUri) || ''; } catch (e) {}
+    if (tryParseState(text)) source = backupDirLabel();
+    else { customFailed = true; text = ''; }
+  }
+  if (!source && state.backupDirUri && window.AndroidBridge && AndroidBridge.readAutoBackupFromDir) {
+    try { text = AndroidBridge.readAutoBackupFromDir(state.backupDirUri) || ''; } catch (e) {}
+    if (tryParseState(text)) source = backupDirLabel();
+    else { customFailed = true; text = ''; }
+  }
+  if (!source) {
+    try {
+      if (window.AndroidBridge && AndroidBridge.readAutoBackup) text = AndroidBridge.readAutoBackup() || '';
+    } catch (e) {}
+    if (tryParseState(text)) source = '下载文件夹';
+  }
+  var s = tryParseState(text);
+  if (!s) {
+    confirmSheet('从自动备份恢复', '没找到备份位置「' + backupDirLabel() + '」'
+      + (customFailed ? '（自定义备份位置可能已被删除或授权失效，建议重新选择备份位置）' : '')
+      + '。可以点「选择备份文件」，手动选择自动备份（或之前导出的备份）导入。',
+      '选择备份文件', function () {
+        closeSheet();
+        var f = $('#import-file'); if (f) f.click();
+      });
+    return;
+  }
+  confirmSheet('从自动备份恢复',
+    (customFailed ? '自定义备份位置读不到，已改用下载文件夹里的备份。' : '')
+    + '将用「' + source + '」自动备份里的 ' + s.projects.length + ' 个项目、'
+    + s.records.length + ' 条记录覆盖当前数据，确定恢复？', '确定恢复', function () {
+    applyImportedState(s, '已从自动备份恢复');
+  });
+}
+/* 当前主题 + 把主色变量写到 :root，全 app 即时生效 */
+function currentTheme() { return themeById(state.theme); }
+function applyTheme() {
+  var vars = themeVars(currentTheme()), root = document.documentElement;
+  Object.keys(vars).forEach(function (k) { root.style.setProperty(k, vars[k]); });
+  root.dataset.theme = currentTheme().id; /* 深灰黑主题底栏深色玻璃靠 [data-theme] 区分 */
+}
+function $(sel, root) { return (root || document).querySelector(sel); }
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function pad(n) { return (n < 10 ? '0' : '') + n; }
+function dateStr(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function todayStr() { return dateStr(new Date()); }
+function projById(id) { return state.projects.filter(function (p) { return p.id === id; })[0] || null; }
+/* 工人名册（跨项目同名合并）：名册 ∪ 各项目名单 */
+function rosterNames() {
+  var out = [], seen = {};
+  (state.teamWorkers || []).forEach(function (w) {
+    if (w.name && !seen[w.name]) { seen[w.name] = 1; out.push(w.name); }
   });
   state.projects.forEach(function (p) {
     (p.workers || []).forEach(function (name) {
@@ -737,52 +806,3 @@ function viewStats() {
     var cards = cardList.map(function (p) {
       var b = s.byProject[p.id] || { wage: 0, jie: 0, jiesuan: 0, gong: 0, ot: 0, liangCount: 0, unsettled: 0 };
       return '<div class="card"><div style="font-size:18px;font-weight:700">' + esc(p.name)
-        + ' <span class="gray" style="font-size:13px;font-weight:400">' + (p.type === 'team' ? '班组记工' : '个人记工') + '</span></div>'
-        + '<div class="sum-box" style="margin-top:12px"><div><div class="lab">工钱 (元)</div><div class="val blue">' + money(b.wage) + '</div></div>'
-        + '<div><div class="lab">未结算 (元)</div><div class="val orange">' + money(b.unsettled) + '</div></div></div>'
-        + statRow('上班/加班', null, '上班' + fmtNum(b.gong) + '个工 ｜ 加班' + fmtNum(b.ot) + '小时', 'flow-project', p.id)
-        + statRow('借支', b.jie, '', 'flow-project', p.id, true)
-        + statRow('结算', b.jiesuan, '', 'flow-project', p.id, true)
-        + '</div>';
-    }).join('');
-    return head + '<div class="wrap">' + (cards || '<div class="empty">还没有项目</div>') + '</div>';
-  }
-  function row(kind, amount, desc, green) {
-    return '<button class="stat-row" data-act="flow-kind" data-kind="' + kind + '">'
-      + '<span class="nm">' + KIND_LABEL[kind] + '</span>'
-      + '<span class="rt"><span class="money ' + (green ? 'green' : 'blue') + '">¥' + money(amount) + '</span>'
-      + '<div class="desc">' + desc + '</div></span><span class="chev">›</span></button>';
-  }
-  return head + '<div class="wrap"><div class="card">'
-    + '<div style="font-size:19px;font-weight:700;margin-bottom:14px">'
-    +   (statsProj ? esc(statsProj.name) : '全部项目') + (ui.statsWorker ? ' · ' + esc(ui.statsWorker) : '') + '</div>'
-    + '<div class="sum-box"><div><div class="lab">' + (ui.statsPreset === 'month' ? '本月工钱' : '工钱') + ' (元)</div>'
-    +   '<div class="val blue">' + money(s.wage) + '</div></div>'
-    +   '<div><div class="lab">未结算 (元) <span class="gray" data-act="unsettled-info">ⓘ</span></div>'
-    +   '<div class="val orange">' + money(s.unsettled) + '</div></div></div>'
-    + row('dian', s.dian.amount, '上班' + fmtNum(s.dian.gong) + '个工 ｜ 加班' + fmtNum(s.dian.ot) + '小时')
-    + row('bao', s.bao.amount, '上班' + fmtNum(s.bao.gong) + '个工 ｜ 加班' + fmtNum(s.bao.ot) + '小时')
-    + row('liang', s.liang.amount, s.liang.count + '笔')
-    + row('jie', s.jie.amount, s.jie.count + '笔', true)
-    + row('jiesuan', s.jiesuan.amount, s.jiesuan.count + '笔', true)
-    + '<button class="flow-link" data-act="flow-all">查看详细流水</button>'
-    + '</div></div>';
-}
-function statRow(name, amount, desc, act, pid, green) {
-  return '<button class="stat-row" data-act="' + act + '" data-pid="' + pid + '">'
-    + '<span class="nm">' + name + '</span>'
-    + '<span class="rt">' + (amount === null ? '' : '<span class="money ' + (green ? 'green' : 'blue') + '">¥' + money(amount) + '</span>')
-    + (desc ? '<div class="desc">' + desc + '</div>' : '') + '</span><span class="chev">›</span></button>';
-}
-
-/* ---------- 项目页 ---------- */
-function sortedProjects(list) {
-  var arr = list.slice();
-  if (state.sort === 'name') arr.sort(function (a, b) { return a.name.localeCompare(b.name, 'zh'); });
-  else arr.sort(function (a, b) { return a.createdAt - b.createdAt; });
-  return arr;
-}
-function projectCardHtml(p) {
-  return '<div class="card">'
-    + '<button class="proj-head-btn" data-act="proj-table" data-pid="' + p.id + '">'
-    + '<span><span class="p

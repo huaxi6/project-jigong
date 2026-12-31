@@ -1,5 +1,5 @@
 'use strict';
-/* 项目记工 v1.0.23：本地单机记工（日历/统计/项目/我的 + 记工/借支结算）。
+/* 项目记工 v1.0.24：本地单机记工（日历/统计/项目/我的 + 记工/借支结算）。
    数据存 localStorage，覆盖更新保留。核心计算函数在文件前部，可被 node 测试直接 require。 */
 
 /* ================= 核心逻辑（纯函数） ================= */
@@ -416,7 +416,7 @@ function buildPdfFromJpegs(images) {
 
 /* ---------- GitHub 更新检查（纯函数） ---------- */
 var GITHUB_REPO = 'huaxi6/project-jigong';
-var APP_VERSION = '1.0.23';
+var APP_VERSION = '1.0.24';
 function parseVersion(v) {
   var m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -458,6 +458,7 @@ function shouldPromptUpdate(current, latest, snooze, today) {
 /* 自定义备份位置显示名：安卓文件 URI 优先，其次旧版/iOS 文件夹 URI，未设置=下载文件夹 */
 function backupPlaceLabelFor(s) {
   if (!s) return '下载文件夹';
+  if (s.backupDirPath) return s.backupDirPath + '/记工自动备份.json';
   if (s.backupFileUri) return s.backupFileName || '记工自动备份.json';
   if (s.backupDirUri) return (s.backupDirName || '自定义文件夹') + ' / 记工自动备份.json';
   return '下载文件夹 / 记工自动备份.json';
@@ -476,6 +477,8 @@ function normalizeState(s) {
   /* 安卓自定义备份文件 URI（v1.0.23 ACTION_CREATE_DOCUMENT 选位置建文件） */
   if (typeof s.backupFileUri !== 'string') s.backupFileUri = '';
   if (typeof s.backupFileName !== 'string') s.backupFileName = '';
+  /* 安卓任意文件夹路径（v1.0.24 内置浏览器选的真实路径，任意位置） */
+  if (typeof s.backupDirPath !== 'string') s.backupDirPath = '';
   /* 工人名册（v1.0.16）：全局名册 teamWorkers[{name,note}] 与各项目 workers 名单同步；
      旧数据只有项目内名单，迁移时并入名册（同名合并），不丢人 */
   var roster = [], seen = {};
@@ -624,7 +627,7 @@ function load() {
   /* 主/备份键都读不出：若曾经有过数据或自动备份过，提示引导恢复，不静默当新装 */
   if (raw || bakRaw || loadMeta().lastAutoBackupAt) dataLostSuspect = true;
   var p = makeProject(DEFAULT_PROJECT_NAME, 'personal');
-  return { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', backupFileUri: '', backupFileName: '', teamWorkers: [], projects: [p], records: [] };
+  return { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', backupFileUri: '', backupFileName: '', backupDirPath: '', teamWorkers: [], projects: [p], records: [] };
 }
 /* 自动备份（v1.0.15）：数据变更防抖 2 秒后把完整备份 JSON 写到手机
    「下载」文件夹固定文件（原生 MediaStore 同名覆盖），失败静默，
@@ -632,7 +635,7 @@ function load() {
 var autoBackupTimer = 0, autoBackupManual = false, suppressAutoBackupOnce = false;
 /* 自定义备份位置显示名；未设置=默认下载文件夹 */
 function backupDirLabel() { return backupPlaceLabelFor(state); }
-function hasCustomBackup() { return !!(state.backupFileUri || state.backupDirUri); }
+function hasCustomBackup() { return !!(state.backupDirPath || state.backupFileUri || state.backupDirUri); }
 function scheduleAutoBackup() {
   if (dataLostSuspect) return; /* 数据疑似丢失未处理前不覆盖旧自动备份 */
   clearTimeout(autoBackupTimer);
@@ -640,7 +643,13 @@ function scheduleAutoBackup() {
 }
 function doAutoBackup(manual) {
   var text = JSON.stringify(state, null, 2);
-  window.__lastAutoBackup = { name: AUTO_BACKUP_NAME, text: text, dirUri: state.backupDirUri || '', fileUri: state.backupFileUri || '' };
+  window.__lastAutoBackup = { name: AUTO_BACKUP_NAME, text: text, dirUri: state.backupDirUri || '', fileUri: state.backupFileUri || '', dirPath: state.backupDirPath || '' };
+  if (window.AndroidBridge && state.backupDirPath && AndroidBridge.autoBackupToPath) {
+    /* 任意文件夹真实路径：直接写该目录下固定文件；权限被收回/目录被删时
+       原生回退下载文件夹并标 customFailed */
+    autoBackupManual = !!manual;
+    try { AndroidBridge.autoBackupToPath(state.backupDirPath, AUTO_BACKUP_NAME, text); return; } catch (e) {}
+  }
   if (window.AndroidBridge && state.backupFileUri && AndroidBridge.autoBackupToFile) {
     /* 安卓自定义备份文件：直接覆写所选文件；文件被删/授权失效时原生
        自动回退下载文件夹并标 customFailed，不静默失败 */
@@ -679,6 +688,7 @@ window.__autoBackupResult = function (ok, place, customFailed) {
 /* 系统文件夹选择器选完回调（原生 SAF 持久授权后调用）；取消不回调 */
 window.__backupDirPicked = function (uri, name) {
   if (!uri) return;
+  state.backupDirPath = '';
   state.backupFileUri = ''; state.backupFileName = '';
   state.backupDirUri = String(uri);
   state.backupDirName = String(name || '自定义文件夹');
@@ -691,6 +701,7 @@ window.__backupDirPicked = function (uri, name) {
 /* 安卓选备份文件回调（ACTION_CREATE_DOCUMENT 建文件+持久授权后调用） */
 window.__backupFilePicked = function (uri, name) {
   if (!uri) return;
+  state.backupDirPath = '';
   state.backupFileUri = String(uri);
   state.backupFileName = String(name || AUTO_BACKUP_NAME);
   state.backupDirUri = ''; state.backupDirName = '';
@@ -705,6 +716,49 @@ window.__backupDirPickFailed = function (msg) {
   toast(msg || '没选上备份位置，请重新选择保存位置再试');
 };
 window.__backupFilePickFailed = window.__backupDirPickFailed;
+
+/* ===== v1.0.24 内置文件夹浏览器（安卓任意位置） =====
+   系统选择器在小米上锁死（根目录空白/文件夹选不中），改 app 内浏览
+   全部存储：任意目录可进、可新建、选定后备份写该目录。需一次
+   「所有文件访问」授权（系统设置页打开开关，回来即可选）。 */
+var browsePath = '';
+function openBackupBrowser(path) {
+  if (!window.AndroidBridge || !AndroidBridge.listStorageDir) { toast('在 app 里打开才能选择备份位置'); return; }
+  var info = null;
+  try { info = JSON.parse(AndroidBridge.listStorageDir(path || '')); } catch (e) {}
+  if (!info) { toast('打开文件夹失败，请重试'); return; }
+  browsePath = info.path || '/storage/emulated/0';
+  var html = sheetHead('选择备份文件夹')
+    + '<div class="sh-body">'
+    + '<div class="gray" style="font-size:13.5px;line-height:1.6;margin:2px 0 8px">当前：' + esc(browsePath)
+    + '<br>进入任意文件夹（下载、Documents、微信目录等都可以），也可新建文件夹，选好后点下方「备份到此文件夹」，备份文件「记工自动备份.json」就存这里，之后自动更新。</div>';
+  if (info.needPermission) {
+    html += '<div style="font-size:15px;line-height:1.7;color:#444;padding:6px 2px">第一次选任意位置需要打开「所有文件访问」权限：点下面按钮到系统设置里打开开关，再返回 app 点「选择任意文件夹」即可。只用于把备份写到你选的位置。</div>'
+      + '<button class="menu-item" data-act="backup-grant"><span class="blue">去打开所有文件访问权限…</span></button>';
+  } else {
+    if (info.parent) html += '<button class="menu-item" data-act="backup-browse-dir" data-v="' + esc(info.parent) + '"><span>⬆ 上一级</span></button>';
+    html += (info.dirs || []).map(function (d) {
+      return '<button class="menu-item" data-act="backup-browse-dir" data-v="' + esc(d.path) + '"><span>📁 ' + esc(d.name) + '</span><span class="chev">›</span></button>';
+    }).join('');
+    if (!(info.dirs || []).length) html += '<div class="gray" style="padding:10px 2px">这个文件夹里没有子文件夹，可直接备份到这里，或新建一个。</div>';
+    html += '<button class="menu-item" data-act="backup-mkdir"><span class="blue">＋ 新建文件夹</span></button>';
+  }
+  html += '</div>';
+  if (!info.needPermission) {
+    html += '<div class="sh-foot"><button class="btn-primary" data-act="backup-use-dir">备份到此文件夹</button></div>';
+  }
+  openSheet(html);
+}
+window.__backupPathPicked = function (path) {
+  if (!path) return;
+  state.backupDirPath = String(path);
+  state.backupFileUri = ''; state.backupFileName = '';
+  state.backupDirUri = ''; state.backupDirName = '';
+  var meta = loadMeta(); meta.lastAutoBackupDirFailed = false;
+  try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
+  save(); closeSheet(); render();
+  toast('备份位置已设为「' + state.backupDirPath + '」');
+};
 function autoBackupStatusText() {
   var meta = loadMeta();
   if (!meta.lastAutoBackupAt) return '尚未备份 · 点按立即备份';
@@ -729,68 +783,3 @@ function save() {
 function applyImportedState(s, msg) {
   state = normalizeState(s) || s;
   calProject();
-  if (state.lastProjectId && !projById(state.lastProjectId)) state.lastProjectId = '';
-  ui.statsProjId = ''; ui.statsWorker = '';
-  applyTheme();
-  save(); closeSheet(); render(); toast(msg);
-}
-/* 从自动备份恢复：优先读自定义备份文件/文件夹，读不到回退下载文件夹并提示；
-   都读不到则引导手动选文件 */
-function restoreFromAutoBackup() {
-  var text = '', source = '', customFailed = false;
-  if (state.backupFileUri && window.AndroidBridge && AndroidBridge.readAutoBackupFromFile) {
-    try { text = AndroidBridge.readAutoBackupFromFile(state.backupFileUri) || ''; } catch (e) {}
-    if (tryParseState(text)) source = backupDirLabel();
-    else { customFailed = true; text = ''; }
-  }
-  if (!source && state.backupDirUri && window.AndroidBridge && AndroidBridge.readAutoBackupFromDir) {
-    try { text = AndroidBridge.readAutoBackupFromDir(state.backupDirUri) || ''; } catch (e) {}
-    if (tryParseState(text)) source = backupDirLabel();
-    else { customFailed = true; text = ''; }
-  }
-  if (!source) {
-    try {
-      if (window.AndroidBridge && AndroidBridge.readAutoBackup) text = AndroidBridge.readAutoBackup() || '';
-    } catch (e) {}
-    if (tryParseState(text)) source = '下载文件夹';
-  }
-  var s = tryParseState(text);
-  if (!s) {
-    confirmSheet('从自动备份恢复', '没找到备份位置「' + backupDirLabel() + '」'
-      + (customFailed ? '（自定义备份位置可能已被删除或授权失效，建议重新选择备份位置）' : '')
-      + '。可以点「选择备份文件」，手动选择自动备份（或之前导出的备份）导入。',
-      '选择备份文件', function () {
-        closeSheet();
-        var f = $('#import-file'); if (f) f.click();
-      });
-    return;
-  }
-  confirmSheet('从自动备份恢复',
-    (customFailed ? '自定义备份位置读不到，已改用下载文件夹里的备份。' : '')
-    + '将用「' + source + '」自动备份里的 ' + s.projects.length + ' 个项目、'
-    + s.records.length + ' 条记录覆盖当前数据，确定恢复？', '确定恢复', function () {
-    applyImportedState(s, '已从自动备份恢复');
-  });
-}
-/* 当前主题 + 把主色变量写到 :root，全 app 即时生效 */
-function currentTheme() { return themeById(state.theme); }
-function applyTheme() {
-  var vars = themeVars(currentTheme()), root = document.documentElement;
-  Object.keys(vars).forEach(function (k) { root.style.setProperty(k, vars[k]); });
-  root.dataset.theme = currentTheme().id; /* 深灰黑主题底栏深色玻璃靠 [data-theme] 区分 */
-}
-function $(sel, root) { return (root || document).querySelector(sel); }
-function esc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-  });
-}
-function pad(n) { return (n < 10 ? '0' : '') + n; }
-function dateStr(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-function todayStr() { return dateStr(new Date()); }
-function projById(id) { return state.projects.filter(function (p) { return p.id === id; })[0] || null; }
-/* 工人名册（跨项目同名合并）：名册 ∪ 各项目名单 */
-function rosterNames() {
-  var out = [], seen = {};
-  (state.teamWorkers || []).forEach(function (w) {
-    if (w.name && !seen[w.name]) { seen[w.name] = 1; out.push(w.name); }

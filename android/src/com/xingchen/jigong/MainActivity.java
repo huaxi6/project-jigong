@@ -738,7 +738,9 @@ public class MainActivity extends Activity {
 
     /** 历史版本更新日志（每次发布新版时在本列表顶部追加一条）。 */
     private static final String CHANGELOG_HISTORY =
-                        "v1.0.23（2026-12-31）\n"
+                        "v1.0.24（2027-01-01）\n"
+            + "【修复】备份位置真正任意选：app 内置文件夹浏览器，任意目录可进、可新建、可选定（第一次需打开所有文件访问权限）\n"
+            + "\nv1.0.23（2026-12-31）\n"
             + "【修复】安卓自定义备份位置选不中：改为选保存位置创建「记工自动备份.json」，下载/Documents 等任意位置可存，之后自动覆写更新\n"
             + "\nv1.0.22（2026-12-31）\n"
             + "【修复】全新安装预置项目名改为「未命名」（已有数据不改名、记录不动）\n"
@@ -1198,24 +1200,107 @@ public class MainActivity extends Activity {
                 try {
                     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("application/json");
+                    intent.setType("*/*");
                     intent.putExtra(Intent.EXTRA_TITLE, "记工自动备份.json");
                     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                             | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                             | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                    if (Build.VERSION.SDK_INT >= 26) {
-                        try {
-                            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
-                                    DocumentsContract.buildDocumentUri(
-                                            "com.android.externalstorage.documents",
-                                            "primary:Download"));
-                        } catch (Throwable ignored) {}
-                    }
+                    // 不设 EXTRA_INITIAL_URI：v1.0.23 设 primary:Download 在小米上
+                    // 落到空白根目录、无文件夹可进；不设则系统选择器正常浏览全部目录。
                     startActivityForResult(intent, REQ_BACKUP_FILE);
                 } catch (Throwable e) {
                     reportBackupDirPickFailed("打开保存位置选择失败，请重试");
                 }
             });
+        }
+
+        /** v1.0.24 内置文件夹浏览器：列任意目录子文件夹（需所有文件访问权限，
+         *  没授权返回 needPermission 让 JS 引导去系统设置打开开关）。
+         *  系统选择器在小米上锁死（根目录空白/文件夹选不中），故自建浏览。 */
+        @JavascriptInterface
+        public String listStorageDir(String path) {
+            try {
+                org.json.JSONObject out = new org.json.JSONObject();
+                File root = Environment.getExternalStorageDirectory();
+                File dir = (path == null || path.isEmpty()) ? root : new File(path);
+                if (!dir.isDirectory()) dir = root;
+                out.put("path", dir.getAbsolutePath());
+                File parent = dir.getParentFile();
+                out.put("parent", (parent != null && !dir.equals(root)) ? parent.getAbsolutePath() : "");
+                boolean granted = Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
+                out.put("needPermission", !granted);
+                org.json.JSONArray dirs = new org.json.JSONArray();
+                if (granted) {
+                    File[] kids = dir.listFiles();
+                    java.util.List<File> list = new java.util.ArrayList<>();
+                    if (kids != null) for (File k : kids) if (k.isDirectory()) list.add(k);
+                    list.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+                    for (File k : list) {
+                        org.json.JSONObject d = new org.json.JSONObject();
+                        d.put("name", k.getName());
+                        d.put("path", k.getAbsolutePath());
+                        dirs.put(d);
+                    }
+                }
+                out.put("dirs", dirs);
+                return out.toString();
+            } catch (Throwable e) { return ""; }
+        }
+
+        @JavascriptInterface
+        public boolean makeStorageDir(String parent, String name) {
+            try {
+                if (name == null || name.trim().isEmpty() || name.contains("/") || name.contains("..")) return false;
+                File d = new File(parent, name.trim());
+                return d.isDirectory() || d.mkdirs();
+            } catch (Throwable e) { return false; }
+        }
+
+        @JavascriptInterface
+        public void requestAllFilesAccess() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                } catch (Throwable e) {
+                    try { startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); }
+                    catch (Throwable ignored) { toast("打开权限设置失败，请到系统设置里搜索「所有文件访问」"); }
+                }
+            });
+        }
+
+        /** 自动备份写任意选定目录；权限收回/目录被删时回退下载文件夹并标记。 */
+        @JavascriptInterface
+        public void autoBackupToPath(final String dirPath, final String name, final String text) {
+            new Thread(() -> {
+                String place = null;
+                try {
+                    File dir = new File(dirPath);
+                    if (!dir.isDirectory()) dir.mkdirs();
+                    File f = new File(dir, name);
+                    try (OutputStream os = new FileOutputStream(f, false)) {
+                        os.write(text.getBytes(StandardCharsets.UTF_8));
+                    }
+                    if (f.isFile() && f.length() > 0) place = dirPath;
+                } catch (Throwable ignored) {}
+                if (place != null) reportAutoBackup(true, place, false);
+                else {
+                    boolean ok = writeDownloadsAutoBackup(name, text);
+                    reportAutoBackup(ok, "下载文件夹", true);
+                }
+            }).start();
+        }
+
+        @JavascriptInterface
+        public String readAutoBackupFromPath(String dirPath) {
+            try {
+                File f = new File(new File(dirPath), "记工自动备份.json");
+                if (f.isFile()) {
+                    try (InputStream is = new java.io.FileInputStream(f)) { return readAll(is); }
+                }
+            } catch (Throwable ignored) {}
+            return "";
         }
 
         /** 自动备份覆写自定义备份文件；文件被删/授权失效时回退下载文件夹并标记。 */
