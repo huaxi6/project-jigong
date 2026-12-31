@@ -1,0 +1,914 @@
+'use strict';
+/* 项目记工 v1.0.21：本地单机记工（日历/统计/项目/我的 + 记工/借支结算）。
+   数据存 localStorage，覆盖更新保留。核心计算函数在文件前部，可被 node 测试直接 require。 */
+
+/* ================= 核心逻辑（纯函数） ================= */
+var MAX_PROJECTS = 50;
+var KIND_LABEL = { dian: '点工', bao: '包工', liang: '工量', jie: '借支', jiesuan: '结算', rest: '休息' };
+var REST_TYPES = ['正常休息', '天气不好', '材料不全', '生病', '放假', '调班', '个人请假', '其他'];
+var JIE_CATS = ['工资', '生活费', '住宿费', '住宿补贴', '伙食费', '伙食补贴', '奖励', '买材料', '车费', '工程款', '零花钱', '其他'];
+
+/* 主题色（我的页主题设置）：主色走 CSS 变量全局生效；
+   语义色（休红/借支绿点/加班橙/未结算橙/删除红/周日红）不随主题变 */
+var THEMES = [
+  { id: 'blue',   name: '经典蓝', primary: '#118bff', dark: '#0f7df5', light: '#2b9bff' },
+  { id: 'green',  name: '清新绿', primary: '#0b9448', dark: '#087a3c', light: '#1db954' },
+  { id: 'orange', name: '活力橙', primary: '#dd6200', dark: '#c25400', light: '#f57c00' },
+  { id: 'red',    name: '热情红', primary: '#e5484d', dark: '#cf353a', light: '#f26063' },
+  { id: 'purple', name: '优雅紫', primary: '#6d3df0', dark: '#5a2bd6', light: '#8b5cf6' },
+  { id: 'teal',   name: '青碧色', primary: '#07879b', dark: '#066b7d', light: '#0fb5c9' },
+  { id: 'rose',   name: '玫红色', primary: '#d81b60', dark: '#c2185b', light: '#ec407a' },
+  { id: 'black',  name: '深灰黑', primary: '#3a4048', dark: '#22262c', light: '#555d66' }
+];
+function themeById(id) {
+  for (var i = 0; i < THEMES.length; i++) if (THEMES[i].id === id) return THEMES[i];
+  return THEMES[0]; /* 未知/旧备份无主题字段 -> 经典蓝 */
+}
+function hexRgb(hex) {
+  var h = String(hex).replace('#', '');
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+/* 与白色混合：ratio=白色占比，生成浅色 tint */
+function mixWhite(hex, ratio) {
+  var c = hexRgb(hex).map(function (v) { return Math.round(v + (255 - v) * ratio); });
+  return '#' + c.map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join('');
+}
+function themeVars(theme) {
+  var t = themeById(theme && theme.id ? theme.id : theme);
+  return {
+    '--primary': t.primary, '--primary-dark': t.dark, '--primary-light': t.light,
+    '--primary-soft': mixWhite(t.primary, 0.88),
+    '--primary-softer': mixWhite(t.primary, 0.94),
+    '--primary-border': mixWhite(t.primary, 0.62),
+    '--primary-rgb': hexRgb(t.primary).join(','),
+    '--primary-dark-rgb': hexRgb(t.dark).join(','),
+    '--primary-light-rgb': hexRgb(t.light).join(',')
+  };
+}
+
+function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+function num(v) { var n = parseFloat(v); return isNaN(n) ? 0 : n; }
+
+function defaultStd(kind) {
+  return kind === 'bao'
+    ? { hours: 8, price: 260, otHours: 6, otMode: 'gong', otHourPrice: round2(260 / 6) }
+    : { hours: 8, price: 500, otHours: 6, otMode: 'gong', otHourPrice: round2(500 / 6) };
+}
+function makeProject(name, type, now) {
+  return {
+    id: 'p' + (now || Date.now()) + Math.floor(Math.random() * 100000),
+    name: name == null ? '未命名项目' : name, type: type === 'team' ? 'team' : 'personal',
+    createdAt: now || Date.now(), workers: [],
+    dian: defaultStd('dian'), bao: defaultStd('bao')
+  };
+}
+/* 点工/包工金额：上班个工×单价 + 加班（按折工：加班小时/折工小时×单价；按小时：加班小时×小时价） */
+function workAmount(std, workGong, otHours) {
+  var base = num(workGong) * num(std.price);
+  var ot = 0;
+  if (num(otHours) > 0) {
+    ot = std.otMode === 'hour'
+      ? num(otHours) * num(std.otHourPrice)
+      : (num(std.otHours) > 0 ? num(otHours) / num(std.otHours) * num(std.price) : 0);
+  }
+  return round2(base + ot);
+}
+function gongFromHours(std, hours) { return num(std.hours) > 0 ? round2(num(hours) / num(std.hours) * 100) / 100 : 0; }
+function liangAmount(qty, unitPrice) { return round2(num(qty) * num(unitPrice)); }
+/* 记工按钮组算钱：上班 choice=one(1个工)/gong(选工天)/hours(选小时折工)/half(上下午)/rest(休息0)；
+   加班 otChoice=none/gong(选工天)/hours(选小时)。返回个工、加班小时（折算）、金额。 */
+function workCalc(std, opt) {
+  opt = opt || {};
+  if (opt.choice === 'rest') return { gong: 0, otHours: 0, otGong: 0, amount: 0, rest: true };
+  var gong = 0;
+  if (opt.choice === 'one') gong = 1;
+  else if (opt.choice === 'gong') gong = num(opt.gong);
+  else if (opt.choice === 'hours') gong = gongFromHours(std, opt.hours);
+  else if (opt.choice === 'half') gong = opt.half === '全天' ? 1 : 0.5;
+  var otHours = 0, otGong = 0, amount;
+  if (opt.otChoice === 'gong') {
+    otGong = num(opt.otGong);
+    otHours = std.otMode === 'hour'
+      ? (num(std.otHourPrice) > 0 ? otGong * num(std.price) / num(std.otHourPrice) : 0)
+      : otGong * num(std.otHours);
+    amount = round2(gong * num(std.price) + otGong * num(std.price));
+  } else {
+    if (opt.otChoice === 'hours') otHours = num(opt.otHours);
+    amount = workAmount(std, gong, otHours);
+  }
+  return { gong: round2(gong), otHours: round2(otHours), otGong: round2(otGong), amount: amount, rest: false };
+}
+
+function inRange(dateStr, range) {
+  if (!range) return true;
+  return dateStr >= range[0] && dateStr <= range[1];
+}
+/* 统计汇总：range=[起,止] 或 null（全部）；kindFilter/projectTypeFilter 可空 */
+function summarize(records, projects, opt) {
+  opt = opt || {};
+  var projType = {};
+  (projects || []).forEach(function (p) { projType[p.id] = p.type; });
+  var out = {
+    wage: 0, unsettled: 0,
+    dian: { amount: 0, gong: 0, ot: 0, count: 0 },
+    bao: { amount: 0, gong: 0, ot: 0, count: 0 },
+    liang: { amount: 0, count: 0 },
+    jie: { amount: 0, count: 0 },
+    jiesuan: { amount: 0, count: 0 },
+    byProject: {}
+  };
+  (records || []).forEach(function (r) {
+    if (r.kind === 'rest') return; /* 休息不计工钱/个工/加班/未结算 */
+    var typeOk = !opt.projectType || projType[r.projectId] === opt.projectType;
+    var kindOk = !opt.kind || r.kind === opt.kind;
+    var projOk = !opt.projectId || r.projectId === opt.projectId;
+    var workerOk = !opt.worker || (r.worker || '') === opt.worker;
+    /* 未结算 = 累计工钱 − 借支 − 结算（不受日期范围限制，受项目/类型筛选限制） */
+    if (typeOk && projOk && workerOk) {
+      if (r.kind === 'dian' || r.kind === 'bao' || r.kind === 'liang') out.unsettled += num(r.amount);
+      else out.unsettled -= num(r.amount);
+    }
+    if (!typeOk || !kindOk || !projOk || !workerOk || !inRange(r.date, opt.range)) return;
+    var bp = out.byProject[r.projectId] || (out.byProject[r.projectId] =
+      { wage: 0, jie: 0, jiesuan: 0, gong: 0, ot: 0, liangCount: 0, count: 0 });
+    bp.count++;
+    if (r.kind === 'dian' || r.kind === 'bao') {
+      out[r.kind].amount += num(r.amount);
+      out[r.kind].gong += num(r.workGong);
+      out[r.kind].ot += num(r.otHours);
+      out[r.kind].count++;
+      out.wage += num(r.amount); bp.wage += num(r.amount);
+      bp.gong += num(r.workGong); bp.ot += num(r.otHours);
+    } else if (r.kind === 'liang') {
+      out.liang.amount += num(r.amount); out.liang.count++;
+      out.wage += num(r.amount); bp.wage += num(r.amount); bp.liangCount++;
+    } else if (r.kind === 'jie') {
+      out.jie.amount += num(r.amount); out.jie.count++; bp.jie += num(r.amount);
+    } else if (r.kind === 'jiesuan') {
+      out.jiesuan.amount += num(r.amount); out.jiesuan.count++; bp.jiesuan += num(r.amount);
+    }
+  });
+  ['wage', 'unsettled'].forEach(function (k) { out[k] = round2(out[k]); });
+  ['dian', 'bao', 'liang', 'jie', 'jiesuan'].forEach(function (k) {
+    out[k].amount = round2(out[k].amount);
+    if (out[k].gong !== undefined) out[k].gong = round2(out[k].gong);
+    if (out[k].ot !== undefined) out[k].ot = round2(out[k].ot);
+  });
+  Object.keys(out.byProject).forEach(function (id) {
+    var b = out.byProject[id];
+    b.wage = round2(b.wage); b.jie = round2(b.jie); b.jiesuan = round2(b.jiesuan);
+    b.gong = round2(b.gong); b.ot = round2(b.ot);
+    b.unsettled = round2(b.wage - b.jie - b.jiesuan);
+  });
+  return out;
+}
+/* 班组总览汇总（v1.0.16 方案一）：按工人姓名聚合其全部带 worker 的记录。
+   本月工钱/个工/加班只算 range 内；未结算为累计（工钱-借支-结算）；
+   今日状态 work=已记工 / rest=休息 / none=未记（同日上班+休息算上班）。
+   总计为各工人之和，与工人卡片勾稽一致。 */
+function teamOverview(records, names, range, today) {
+  var per = {}, order = [];
+  (names || []).forEach(function (name) {
+    if (!name || per[name]) return;
+    per[name] = { name: name, monthWage: 0, monthGong: 0, monthOt: 0,
+      wageAll: 0, jie: 0, jiesuan: 0, unsettled: 0, today: 'none', projectIds: [] };
+    order.push(name);
+  });
+  (records || []).forEach(function (r) {
+    var w = r.worker || '';
+    if (!w || !per[w]) return;
+    var o = per[w];
+    if (r.projectId && o.projectIds.indexOf(r.projectId) < 0) o.projectIds.push(r.projectId);
+    if (r.date === today) {
+      if (r.kind === 'dian' || r.kind === 'bao' || r.kind === 'liang') o.today = 'work';
+      else if (r.kind === 'rest' && o.today !== 'work') o.today = 'rest';
+    }
+    if (r.kind === 'rest') return;
+    if (r.kind === 'dian' || r.kind === 'bao' || r.kind === 'liang') o.wageAll += num(r.amount);
+    else if (r.kind === 'jie') o.jie += num(r.amount);
+    else if (r.kind === 'jiesuan') o.jiesuan += num(r.amount);
+    if (inRange(r.date, range)) {
+      if (r.kind === 'dian' || r.kind === 'bao') {
+        o.monthWage += num(r.amount); o.monthGong += num(r.workGong); o.monthOt += num(r.otHours);
+      } else if (r.kind === 'liang') o.monthWage += num(r.amount);
+    }
+  });
+  var totals = { monthWage: 0, monthGong: 0, monthOt: 0, unsettled: 0, count: order.length };
+  var workers = order.map(function (name) {
+    var o = per[name];
+    o.monthWage = round2(o.monthWage); o.monthGong = round2(o.monthGong); o.monthOt = round2(o.monthOt);
+    o.wageAll = round2(o.wageAll); o.jie = round2(o.jie); o.jiesuan = round2(o.jiesuan);
+    o.unsettled = round2(o.wageAll - o.jie - o.jiesuan);
+    totals.monthWage += o.monthWage; totals.monthGong += o.monthGong;
+    totals.monthOt += o.monthOt; totals.unsettled += o.unsettled;
+    return o;
+  });
+  totals.monthWage = round2(totals.monthWage); totals.monthGong = round2(totals.monthGong);
+  totals.monthOt = round2(totals.monthOt); totals.unsettled = round2(totals.unsettled);
+  return { workers: workers, totals: totals };
+}
+function monthRange(y, m) { /* m: 1-12 */
+  var last = new Date(y, m, 0).getDate();
+  function p(n) { return (n < 10 ? '0' : '') + n; }
+  return [y + '-' + p(m) + '-01', y + '-' + p(m) + '-' + p(last)];
+}
+function presetRange(preset, today) {
+  var y = today.getFullYear(), m = today.getMonth() + 1;
+  if (preset === 'month') return monthRange(y, m);
+  if (preset === 'lastMonth') return m === 1 ? monthRange(y - 1, 12) : monthRange(y, m - 1);
+  if (preset === 'year') return [y + '-01-01', y + '-12-31'];
+  return null; /* all */
+}
+function canAddProject(projects) { return (projects || []).length < MAX_PROJECTS; }
+function fmtMoney(n, hide) {
+  if (hide) return '****';
+  var v = round2(n);
+  return (v % 1 === 0) ? String(v) : v.toFixed(2).replace(/0$/, '');
+}
+function fmtNum(n) { var v = round2(n); return (v % 1 === 0) ? String(v) : String(v); }
+
+/* 日历日期格标记：按查看范围汇总每日工钱/休息/加班小时（点工+包工）/借支绿点。
+   加班时长与金额无关，隐藏金额时照常显示。projectId 为空=全部项目。 */
+function otLabel(hours) { var h = round2(hours); return h > 0 ? '加班' + fmtNum(h) + '小时' : ''; }
+function calDayMarks(records, range, projectId, worker) {
+  var out = {};
+  (records || []).forEach(function (r) {
+    if (range && !inRange(r.date, range)) return;
+    if (projectId && r.projectId !== projectId) return;
+    if (worker && (r.worker || '') !== worker) return;
+    var m = out[r.date] || (out[r.date] = { amt: 0, rest: false, ot: 0, jie: false });
+    if (r.kind === 'dian' || r.kind === 'bao') { m.amt += num(r.amount); m.ot += num(r.otHours); }
+    else if (r.kind === 'liang') m.amt += num(r.amount);
+    else if (r.kind === 'rest') m.rest = true;
+    else if (r.kind === 'jie') m.jie = true; /* 借支绿点，结算不标 */
+  });
+  Object.keys(out).forEach(function (d) { out[d].amt = round2(out[d].amt); out[d].ot = round2(out[d].ot); });
+  return out;
+}
+
+/* 隐藏工资版 PDF：抹掉备注文字里的金额（¥数字、数字元、=金额等），保留类型/分类/数量 */
+function stripMoneyText(text) {
+  return String(text == null ? '' : text)
+    .replace(/[¥￥]\s*[\d,]+(\.\d+)?/g, '')
+    .replace(/[\d,]+(\.\d+)?\s*元/g, '')
+    .replace(/单价\s*[:：]?\s*[\d,]+(\.\d+)?/g, '')
+    .replace(/\s*[=＝×x]+\s*(?=$|[；;，,）)])/g, '')
+    .replace(/\s+（/g, '（')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s；;，,、=＝×x]+|[\s；;，,、=＝×x]+$/g, '')
+    .trim();
+}
+/* PDF 汇总只留上班总个工、加班总小时（不含任何金额） */
+function pdfSummary(t) {
+  return [
+    ['上班总个工', fmtNum(t.gong) + ' 个工'],
+    ['加班总小时', fmtNum(t.ot) + ' 小时']
+  ];
+}
+var WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+function weekdayOf(dateStr) {
+  var p = String(dateStr).split('-');
+  return WEEKDAYS[new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay()];
+}
+/* 每日汇总行（PDF 工资表用）：按日期升序，一天一行。
+   opt: range=[起,止]|null, projectId, projectType, kind, fillDays（true=范围内每一天都出行，没记工的为空行）。
+   当日工资 = 点工+包工+工量；借支不计入当日工资且不写进 PDF 备注，结算不计入当日工资、写进备注。 */
+function dailyRows(records, projects, opt) {
+  opt = opt || {};
+  var projMap = {};
+  (projects || []).forEach(function (p) { projMap[p.id] = p; });
+  var byDate = {};
+  function rowOf(date) {
+    return byDate[date] || (byDate[date] = {
+      date: date, weekday: weekdayOf(date), gong: 0, ot: 0, wage: 0,
+      jie: 0, jiesuan: 0, liangCount: 0, liangAmt: 0,
+      hasWork: false, hasWage: false, rest: false, notes: [], notesHidden: [], projects: []
+    });
+  }
+  (records || []).slice()
+    .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt || 0) - (b.createdAt || 0); })
+    .forEach(function (r) {
+      var proj = projMap[r.projectId];
+      if (opt.projectId && r.projectId !== opt.projectId) return;
+      if (opt.projectType && (!proj || proj.type !== opt.projectType)) return;
+      if (opt.kind && r.kind !== opt.kind) return;
+      if (opt.worker && (r.worker || '') !== opt.worker) return;
+      if (!inRange(r.date, opt.range)) return;
+      var row = rowOf(r.date);
+      if (proj && row.projects.indexOf(proj.name) < 0) row.projects.push(proj.name);
+      if (r.kind === 'dian' || r.kind === 'bao') {
+        row.gong += num(r.workGong); row.ot += num(r.otHours);
+        row.wage += num(r.amount); row.hasWork = true; row.hasWage = true;
+      } else if (r.kind === 'liang') {
+        row.wage += num(r.amount); row.hasWage = true;
+        row.liangCount++; row.liangAmt += num(r.amount);
+        row.notes.push('工量 ' + (r.name || '') + ' ' + fmtNum(r.qty) + (r.unit || '')
+          + '×' + fmtNum(r.unitPrice) + '元=¥' + fmtMoney(r.amount));
+        row.notesHidden.push(('工量 ' + (r.name || '') + ' ' + fmtNum(r.qty) + (r.unit || '')).trim());
+      } else if (r.kind === 'jie') {
+        row.jie += num(r.amount); /* 借支不进 PDF 备注栏（显示/隐藏两版一致），只内部计数 */
+      } else if (r.kind === 'rest') {
+        row.rest = true; /* 休息原因不进 PDF 备注，只在上班列显示「休」 */
+      } else if (r.kind === 'jiesuan') {
+        row.jiesuan += num(r.amount);
+        row.notes.push('结算 ¥' + fmtMoney(r.amount) + (r.category ? '（' + r.category + '）' : ''));
+        row.notesHidden.push('结算' + (r.category ? '（' + r.category + '）' : ''));
+      }
+      if (r.kind === 'rest') return; /* 休息记录的备注/工人不进 PDF，避免带出休息原因 */
+      if (r.worker && !opt.worker) { row.notes.push('工人：' + r.worker); row.notesHidden.push('工人：' + r.worker); }
+      if (r.note) {
+        row.notes.push(r.note);
+        var hn = stripMoneyText(r.note);
+        if (hn) row.notesHidden.push(hn);
+      }
+    });
+  if (opt.fillDays && opt.range) {
+    var cur = opt.range[0];
+    while (cur <= opt.range[1]) {
+      rowOf(cur);
+      var p = cur.split('-');
+      var next = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + 1);
+      cur = next.getFullYear() + '-' + (next.getMonth() + 1 < 10 ? '0' : '') + (next.getMonth() + 1)
+        + '-' + (next.getDate() < 10 ? '0' : '') + next.getDate();
+    }
+  }
+  return Object.keys(byDate).sort().map(function (d) {
+    var r = byDate[d];
+    r.gong = round2(r.gong); r.ot = round2(r.ot); r.wage = round2(r.wage);
+    r.jie = round2(r.jie); r.jiesuan = round2(r.jiesuan); r.liangAmt = round2(r.liangAmt);
+    if (r.rest && r.hasWork) { r.notes.unshift('休'); r.notesHidden.unshift('休'); }
+    return r;
+  });
+}
+function dailyTotals(rows) {
+  var t = { gong: 0, ot: 0, wage: 0, jie: 0, jiesuan: 0, liangCount: 0, liangAmt: 0 };
+  (rows || []).forEach(function (r) {
+    t.gong += r.gong; t.ot += r.ot; t.wage += r.wage;
+    t.jie += r.jie; t.jiesuan += r.jiesuan;
+    t.liangCount += r.liangCount; t.liangAmt += r.liangAmt;
+  });
+  ['gong', 'ot', 'wage', 'jie', 'jiesuan', 'liangAmt'].forEach(function (k) { t[k] = round2(t[k]); });
+  return t;
+}
+
+/* 把 JPEG 图片页封装成 PDF（A4）。images: [{data:Uint8Array, width, height}]，返回 Uint8Array。
+   中文靠 canvas 系统字体先画成图片，这里只做 PDF 结构封装，兼容小米 WebView。 */
+function buildPdfFromJpegs(images) {
+  var PW = 595.28, PH = 841.89; /* A4 pt */
+  var chunks = [], length = 0;
+  function pushBytes(b) { chunks.push(b); length += b.length; }
+  function pushStr(s) {
+    var b = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 0xff;
+    pushBytes(b);
+  }
+  var offsets = [];
+  function obj(num, bodyFn) {
+    offsets[num] = length;
+    pushStr(num + ' 0 obj\n');
+    bodyFn();
+    pushStr('\nendobj\n');
+  }
+  pushStr('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n');
+  var n = images.length;
+  var pageNums = [], i;
+  for (i = 0; i < n; i++) pageNums.push(3 + i * 3);
+  obj(1, function () { pushStr('<< /Type /Catalog /Pages 2 0 R >>'); });
+  obj(2, function () {
+    pushStr('<< /Type /Pages /Kids [' + pageNums.map(function (p) { return p + ' 0 R'; }).join(' ')
+      + '] /Count ' + n + ' >>');
+  });
+  images.forEach(function (img, idx) {
+    var pageNum = 3 + idx * 3, contentNum = pageNum + 1, imageNum = pageNum + 2;
+    obj(pageNum, function () {
+      pushStr('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW + ' ' + PH + ']'
+        + ' /Resources << /XObject << /Im0 ' + imageNum + ' 0 R >> >>'
+        + ' /Contents ' + contentNum + ' 0 R >>');
+    });
+    var content = 'q ' + PW + ' 0 0 ' + PH + ' 0 0 cm /Im0 Do Q';
+    obj(contentNum, function () {
+      pushStr('<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream');
+    });
+    obj(imageNum, function () {
+      pushStr('<< /Type /XObject /Subtype /Image /Width ' + img.width + ' /Height ' + img.height
+        + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '
+        + img.data.length + ' >>\nstream\n');
+      pushBytes(img.data);
+      pushStr('\nendstream');
+    });
+  });
+  var xrefPos = length, total = 3 + n * 3;
+  var xref = 'xref\n0 ' + total + '\n0000000000 65535 f \n';
+  for (i = 1; i < total; i++) {
+    var off = String(offsets[i]);
+    while (off.length < 10) off = '0' + off;
+    xref += off + ' 00000 n \n';
+  }
+  xref += 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + xrefPos + '\n%%EOF\n';
+  pushStr(xref);
+  var out = new Uint8Array(length), pos = 0;
+  chunks.forEach(function (c) { out.set(c, pos); pos += c.length; });
+  return out;
+}
+
+
+/* ---------- GitHub 更新检查（纯函数） ---------- */
+var GITHUB_REPO = 'huaxi6/project-jigong';
+var APP_VERSION = '1.0.21';
+function parseVersion(v) {
+  var m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+function compareVersion(a, b) { /* a>b 返回 1，a<b 返回 -1，相等 0，无法解析 0 */
+  var pa = parseVersion(a), pb = parseVersion(b);
+  if (!pa || !pb) return 0;
+  for (var i = 0; i < 3; i++) { if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1; }
+  return 0;
+}
+function pickReleaseAsset(release, platform) {
+  var assets = (release && release.assets) || [];
+  var ext = platform === 'ios' ? '.ipa' : '.apk';
+  for (var i = 0; i < assets.length; i++) {
+    var name = String(assets[i].name || '').toLowerCase();
+    if (name.slice(-ext.length) === ext && assets[i].browser_download_url) return assets[i];
+  }
+  return null;
+}
+function parseGithubRelease(release, platform) {
+  if (!release || release.draft) return null;
+  var version = String(release.tag_name || '').replace(/^v/i, '');
+  if (!parseVersion(version)) return null;
+  var asset = pickReleaseAsset(release, platform);
+  return {
+    version: version,
+    notes: String(release.body || '').trim(),
+    pageUrl: release.html_url || ('https://github.com/' + GITHUB_REPO + '/releases'),
+    downloadUrl: asset ? asset.browser_download_url : '',
+    assetName: asset ? asset.name : ''
+  };
+}
+function shouldPromptUpdate(current, latest, snooze, today) {
+  if (!latest || compareVersion(latest.version, current) <= 0) return false;
+  if (snooze && snooze.version === latest.version && snooze.date === today) return false;
+  return true;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    MAX_PROJECTS: MAX_PROJECTS, KIND_LABEL: KIND_LABEL, JIE_CATS: JIE_CATS, REST_TYPES: REST_TYPES,
+    round2: round2, defaultStd: defaultStd, makeProject: makeProject,
+    workAmount: workAmount, gongFromHours: gongFromHours, liangAmount: liangAmount, workCalc: workCalc,
+    summarize: summarize, monthRange: monthRange, presetRange: presetRange,
+    canAddProject: canAddProject, fmtMoney: fmtMoney, fmtNum: fmtNum,
+    weekdayOf: weekdayOf, dailyRows: dailyRows, dailyTotals: dailyTotals,
+    stripMoneyText: stripMoneyText, pdfSummary: pdfSummary,
+    otLabel: otLabel, calDayMarks: calDayMarks, teamOverview: teamOverview,
+    THEMES: THEMES, themeById: themeById, themeVars: themeVars, mixWhite: mixWhite,
+    buildPdfFromJpegs: buildPdfFromJpegs,
+    GITHUB_REPO: GITHUB_REPO, APP_VERSION: APP_VERSION,
+    parseVersion: parseVersion, compareVersion: compareVersion,
+    pickReleaseAsset: pickReleaseAsset, parseGithubRelease: parseGithubRelease,
+    shouldPromptUpdate: shouldPromptUpdate
+  };
+}
+
+/* ================= 以下为浏览器 UI ================= */
+if (typeof document !== 'undefined') (function () {
+
+var LS_KEY = 'jigong_v1';
+var LS_BAK_KEY = 'jigong_v1_bak';      /* 本地双份冗余：备份键 */
+var LS_META_KEY = 'jigong_v1_meta';    /* 自动备份状态（上次时间/成败） */
+var AUTO_BACKUP_NAME = '记工自动备份.json';
+var loadRecoveredFromBak = false, dataLostSuspect = false;
+var state = load();
+var ui = {
+  tab: 'calendar',            /* calendar | stats | projects | mine */
+  calY: null, calM: null,     /* 日历当前年月 */
+  projTab: 'mine',            /* mine | team */
+  statsPreset: 'month', statsKind: '', statsProjType: '', statsProjId: '', statsWorker: '', statsView: 'total',
+  overlay: null               /* 当前浮层描述 */
+};
+(function initCal() { var t = new Date(); ui.calY = t.getFullYear(); ui.calM = t.getMonth() + 1; })();
+/* ================= 返回键导航栈 =================
+   优先级：弹窗 sheet > 二级页 overlay（记工/借支/项目设置/新建/流水，
+   按打开顺序逐层退回进入它的页面）> 底部 tab（退回上一个 tab）>
+   日历首页（2 秒内连按两次才退出，第一次提示）。安卓壳 onBackPressed
+   调用 window.handleBack()，返回 true=已处理不退出，false=允许退出。 */
+var workerCal = null; /* 工人日历页状态 {name, projectId, y, m} */
+var navStack = [];        /* 二级页栈：被当前二级页盖住的上一层 */
+var tabStack = [];        /* tab 访问历史 */
+var currentScreen = null; /* 当前二级页描述 {type:'form'|'settings'|'new'|'flow',...} */
+var lastBackAt = 0;
+function snapshotScreen() {
+  if (!ui.overlay || !currentScreen) return null;
+  if (currentScreen.type === 'form' && form) {
+    collectForm();
+    return { type: 'form', form: JSON.parse(JSON.stringify(form)) };
+  }
+  if (currentScreen.type === 'new') {
+    var nm = $('#np-name');
+    if (nm && editingProject) editingProject.name = nm.value;
+    return { type: 'new', project: editingProject };
+  }
+  return currentScreen;
+}
+function pushScreen(next) {
+  var prev = snapshotScreen();
+  if (prev) navStack.push(prev);
+  currentScreen = next;
+}
+function restoreScreen(scr) {
+  currentScreen = scr;
+  if (scr.type === 'form') { form = JSON.parse(JSON.stringify(scr.form)); renderForm(); }
+  else if (scr.type === 'settings') openProjectSettings(scr.pid, true);
+  else if (scr.type === 'new') { editingProject = scr.project; renderNewProject(); }
+  else if (scr.type === 'flow') openFlow(scr.title, scr.filterFn, true);
+  else if (scr.type === 'table') openProjectTable(scr.pid, scr.kind, true);
+  else if (scr.type === 'worker-table') openWorkerTable(scr.name, scr.kind, true);
+  else if (scr.type === 'worker-cal') openWorkerCalendar(scr.name, scr.projectId, true, scr.y, scr.m);
+}
+/* 关闭当前二级页，退回进入它的页面；没有上一层则回 tab 页 */
+function popOverlay() {
+  var prev = navStack.pop();
+  if (prev) { restoreScreen(prev); render(); }
+  else { closeOverlay(); render(); }
+}
+function goTab(t) {
+  if (ui.tab !== t) {
+    if (tabStack[tabStack.length - 1] !== ui.tab) tabStack.push(ui.tab);
+    if (tabStack.length > 20) tabStack.shift();
+    ui.tab = t;
+  }
+  lastBackAt = 0;
+  render();
+}
+window.handleBack = function () {
+  var sh = $('#sheet');
+  if (sh && sh.classList.contains('show')) { closeSheet(); lastBackAt = 0; return true; }
+  if (ui.overlay) { popOverlay(); lastBackAt = 0; return true; }
+  if (ui.tab !== 'calendar') {
+    var prev = null;
+    while (tabStack.length) { var t = tabStack.pop(); if (t !== ui.tab) { prev = t; break; } }
+    ui.tab = prev || 'calendar';
+    lastBackAt = 0;
+    render();
+    return true;
+  }
+  var now = Date.now();
+  if (now - lastBackAt < 2000) { lastBackAt = 0; return false; }
+  lastBackAt = now;
+  toast('再按一次退出');
+  return true;
+};
+
+function normalizeState(s) {
+  if (!s || !Array.isArray(s.projects) || !Array.isArray(s.records)) return null;
+  if (typeof s.calProjectId !== 'string') s.calProjectId = '';
+  if (typeof s.lastProjectId !== 'string') s.lastProjectId = '';
+  if (typeof s.lastPdfShowWage !== 'boolean') s.lastPdfShowWage = null;
+  s.theme = themeById(s.theme).id;
+  if (typeof s.lastBatchProjectId !== 'string') s.lastBatchProjectId = '';
+  /* 自定义备份文件夹（SAF 目录 URI+显示名）；换机导入后 URI 可能失效，写入时回退下载文件夹 */
+  if (typeof s.backupDirUri !== 'string') s.backupDirUri = '';
+  if (typeof s.backupDirName !== 'string') s.backupDirName = '';
+  /* 工人名册（v1.0.16）：全局名册 teamWorkers[{name,note}] 与各项目 workers 名单同步；
+     旧数据只有项目内名单，迁移时并入名册（同名合并），不丢人 */
+  var roster = [], seen = {};
+  (Array.isArray(s.teamWorkers) ? s.teamWorkers : []).forEach(function (w) {
+    var name = (w && typeof w === 'object') ? String(w.name || '').trim() : String(w || '').trim();
+    if (!name || seen[name]) return;
+    seen[name] = 1;
+    roster.push({ name: name, note: (w && w.note) ? String(w.note) : '' });
+  });
+  s.projects.forEach(function (proj) {
+    if (!Array.isArray(proj.workers)) proj.workers = [];
+    proj.workers = proj.workers.map(function (w) { return String(w || '').trim(); })
+      .filter(function (w, i, arr) { return w && arr.indexOf(w) === i; });
+    proj.workers.forEach(function (name) {
+      if (!seen[name]) { seen[name] = 1; roster.push({ name: name, note: '' }); }
+    });
+  });
+  s.teamWorkers = roster;
+  return s;
+}
+function tryParseState(raw) {
+  if (!raw) return null;
+  try { return normalizeState(JSON.parse(raw)); } catch (e) { return null; }
+}
+function loadMeta() {
+  try { return JSON.parse(localStorage.getItem(LS_META_KEY)) || {}; } catch (e) { return {}; }
+}
+function load() {
+  var raw = null, bakRaw = null;
+  try { raw = localStorage.getItem(LS_KEY); } catch (e) {}
+  var s = tryParseState(raw);
+  if (s) return s;
+  try { bakRaw = localStorage.getItem(LS_BAK_KEY); } catch (e) {}
+  var bak = tryParseState(bakRaw);
+  if (bak) { loadRecoveredFromBak = true; return bak; }
+  /* 主/备份键都读不出：若曾经有过数据或自动备份过，提示引导恢复，不静默当新装 */
+  if (raw || bakRaw || loadMeta().lastAutoBackupAt) dataLostSuspect = true;
+  var p = makeProject('银川1', 'personal');
+  return { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', teamWorkers: [], projects: [p], records: [] };
+}
+/* 自动备份（v1.0.15）：数据变更防抖 2 秒后把完整备份 JSON 写到手机
+   「下载」文件夹固定文件（原生 MediaStore 同名覆盖），失败静默，
+   状态记在 meta 供「我的」页显示。 */
+var autoBackupTimer = 0, autoBackupManual = false, suppressAutoBackupOnce = false;
+/* 自定义备份文件夹显示名；未设置=默认下载文件夹 */
+function backupDirLabel() {
+  return state.backupDirUri ? (state.backupDirName || '自定义文件夹') : '下载文件夹';
+}
+function scheduleAutoBackup() {
+  if (dataLostSuspect) return; /* 数据疑似丢失未处理前不覆盖旧自动备份 */
+  clearTimeout(autoBackupTimer);
+  autoBackupTimer = setTimeout(function () { doAutoBackup(false); }, 2000);
+}
+function doAutoBackup(manual) {
+  var text = JSON.stringify(state, null, 2);
+  window.__lastAutoBackup = { name: AUTO_BACKUP_NAME, text: text, dirUri: state.backupDirUri || '' };
+  if (window.AndroidBridge && state.backupDirUri && AndroidBridge.autoBackupToDir) {
+    /* 自定义文件夹：原生写入所选目录同名覆盖；文件夹被删/授权失效时
+       原生自动回退下载文件夹并在结果里标 customFailed，不静默失败 */
+    autoBackupManual = !!manual;
+    try { AndroidBridge.autoBackupToDir(state.backupDirUri, AUTO_BACKUP_NAME, text); return; } catch (e) {}
+  }
+  if (window.AndroidBridge && AndroidBridge.autoBackup) {
+    autoBackupManual = !!manual;
+    try { AndroidBridge.autoBackup(AUTO_BACKUP_NAME, text); return; } catch (e) {}
+  }
+  if (manual) toast('在 app 里打开才能自动备份');
+}
+/* ok=是否写成；place=实际写入位置显示名；customFailed=自定义文件夹失效已回退 */
+window.__autoBackupResult = function (ok, place, customFailed) {
+  var meta = loadMeta();
+  meta.lastAutoBackupAt = Date.now();
+  meta.lastAutoBackupOk = !!ok;
+  meta.lastAutoBackupPlace = place || backupDirLabel();
+  meta.lastAutoBackupDirFailed = !!customFailed;
+  try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
+  if (autoBackupManual) {
+    toast(ok ? (customFailed
+      ? '自定义备份文件夹失效，已改存「下载」文件夹，请重新选择备份文件夹'
+      : '已备份到「' + meta.lastAutoBackupPlace + '」')
+      : '备份失败，请稍后再试');
+  }
+  autoBackupManual = false;
+  if (ui.tab === 'mine' && !ui.overlay) render();
+};
+/* 系统文件夹选择器选完回调（原生 SAF 持久授权后调用）；取消不回调 */
+window.__backupDirPicked = function (uri, name) {
+  if (!uri) return;
+  state.backupDirUri = String(uri);
+  state.backupDirName = String(name || '自定义文件夹');
+  var meta = loadMeta(); meta.lastAutoBackupDirFailed = false;
+  try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
+  save(); /* 保存设置并触发一次自动备份写入新文件夹验证 */
+  closeSheet(); render();
+  toast('备份文件夹已设为「' + state.backupDirName + '」');
+};
+function autoBackupStatusText() {
+  var meta = loadMeta();
+  if (!meta.lastAutoBackupAt) return '尚未备份 · 点按立即备份';
+  var d = new Date(meta.lastAutoBackupAt);
+  var t = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  var place = meta.lastAutoBackupPlace || backupDirLabel();
+  return (meta.lastAutoBackupOk ? '上次备份 ' : '上次备份失败 ') + t + ' · ' + place
+    + (meta.lastAutoBackupDirFailed ? '（自定义文件夹失效，请重新选择）' : '');
+}
+function save() {
+  var text = JSON.stringify(state);
+  try {
+    /* 双份冗余：先写备份键再写主键，任一写坏/中断另一份仍完整 */
+    localStorage.setItem(LS_BAK_KEY, text);
+    localStorage.setItem(LS_KEY, text);
+  } catch (e) { toast('保存失败：存储空间不足，可删掉照片或导出备份后清理'); return; }
+  if (suppressAutoBackupOnce) { suppressAutoBackupOnce = false; return; }
+  dataLostSuspect = false; /* 用户已产生新数据，恢复自动备份 */
+  scheduleAutoBackup();
+}
+/* 导入/恢复共用：覆盖当前数据（调用前已二次确认） */
+function applyImportedState(s, msg) {
+  state = normalizeState(s) || s;
+  calProject();
+  if (state.lastProjectId && !projById(state.lastProjectId)) state.lastProjectId = '';
+  ui.statsProjId = ''; ui.statsWorker = '';
+  applyTheme();
+  save(); closeSheet(); render(); toast(msg);
+}
+/* 从自动备份恢复：优先读自定义备份文件夹，读不到回退下载文件夹并提示；
+   都读不到则引导手动选文件 */
+function restoreFromAutoBackup() {
+  var text = '', source = '', customFailed = false;
+  if (state.backupDirUri && window.AndroidBridge && AndroidBridge.readAutoBackupFromDir) {
+    try { text = AndroidBridge.readAutoBackupFromDir(state.backupDirUri) || ''; } catch (e) {}
+    if (tryParseState(text)) source = backupDirLabel();
+    else { customFailed = true; text = ''; }
+  }
+  if (!source) {
+    try {
+      if (window.AndroidBridge && AndroidBridge.readAutoBackup) text = AndroidBridge.readAutoBackup() || '';
+    } catch (e) {}
+    if (tryParseState(text)) source = '下载文件夹';
+  }
+  var s = tryParseState(text);
+  if (!s) {
+    confirmSheet('从自动备份恢复', '没找到「' + backupDirLabel() + '」里的「' + AUTO_BACKUP_NAME + '」'
+      + (customFailed ? '（自定义备份文件夹可能已被删除或授权失效，建议重新选择备份文件夹）' : '')
+      + '。可以点「选择备份文件」，手动选择自动备份（或之前导出的备份）导入。',
+      '选择备份文件', function () {
+        closeSheet();
+        var f = $('#import-file'); if (f) f.click();
+      });
+    return;
+  }
+  confirmSheet('从自动备份恢复',
+    (customFailed ? '自定义备份文件夹读不到，已改用下载文件夹里的备份。' : '')
+    + '将用「' + source + '」自动备份里的 ' + s.projects.length + ' 个项目、'
+    + s.records.length + ' 条记录覆盖当前数据，确定恢复？', '确定恢复', function () {
+    applyImportedState(s, '已从自动备份恢复');
+  });
+}
+/* 当前主题 + 把主色变量写到 :root，全 app 即时生效 */
+function currentTheme() { return themeById(state.theme); }
+function applyTheme() {
+  var vars = themeVars(currentTheme()), root = document.documentElement;
+  Object.keys(vars).forEach(function (k) { root.style.setProperty(k, vars[k]); });
+  root.dataset.theme = currentTheme().id; /* 深灰黑主题底栏深色玻璃靠 [data-theme] 区分 */
+}
+function $(sel, root) { return (root || document).querySelector(sel); }
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function pad(n) { return (n < 10 ? '0' : '') + n; }
+function dateStr(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function todayStr() { return dateStr(new Date()); }
+function projById(id) { return state.projects.filter(function (p) { return p.id === id; })[0] || null; }
+/* 工人名册（跨项目同名合并）：名册 ∪ 各项目名单 */
+function rosterNames() {
+  var out = [], seen = {};
+  (state.teamWorkers || []).forEach(function (w) {
+    if (w.name && !seen[w.name]) { seen[w.name] = 1; out.push(w.name); }
+  });
+  state.projects.forEach(function (p) {
+    (p.workers || []).forEach(function (name) {
+      if (name && !seen[name]) { seen[name] = 1; out.push(name); }
+    });
+  });
+  return out;
+}
+function workerNote(name) {
+  var w = (state.teamWorkers || []).filter(function (x) { return x.name === name; })[0];
+  return w ? (w.note || '') : '';
+}
+/* 确保工人进名册（可选同时进某项目名单），记工选人/批量记工共用 */
+function ensureWorker(name, project) {
+  name = String(name || '').trim();
+  if (!name) return;
+  if (!state.teamWorkers.some(function (w) { return w.name === name; }))
+    state.teamWorkers.push({ name: name, note: '' });
+  if (project && project.workers.indexOf(name) < 0) project.workers.push(name);
+}
+function workerProjects(name) {
+  return state.projects.filter(function (p) { return (p.workers || []).indexOf(name) >= 0; });
+}
+/* 日历当前查看项目：null=全部项目；选中项目被删/导入后不存在则自动回退全部 */
+function calProject() {
+  if (!state.calProjectId) return null;
+  var p = projById(state.calProjectId);
+  if (!p) { state.calProjectId = ''; save(); }
+  return p;
+}
+/* 新增记工默认项目：日历选中的项目 > 上次用的项目 > 第一个项目 */
+function defaultFormProjectId() {
+  var cp = calProject();
+  if (cp) return cp.id;
+  if (state.lastProjectId && projById(state.lastProjectId)) return state.lastProjectId;
+  return state.projects[0] && state.projects[0].id;
+}
+function money(n) { return fmtMoney(n, state.hideMoney); }
+var toastTimer = null;
+function toast(msg) {
+  var el = $('#toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2200);
+}
+function vibrate() { try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) {} }
+
+/* 农历小字：Intl 中文历法 */
+var lunarDayFmt = null, lunarMonthFmt = null;
+try {
+  lunarDayFmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { day: 'numeric' });
+  lunarMonthFmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { month: 'long' });
+} catch (e) {}
+var LUNAR_DAYS = ['', '初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十',
+  '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十',
+  '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
+var LUNAR_MONTHS = { '一月': '正月', '十一月': '冬月', '十二月': '腊月' };
+function lunarText(d) {
+  if (!lunarDayFmt) return '';
+  try {
+    var day = parseInt(lunarDayFmt.format(d), 10);
+    if (day === 1) {
+      var m = lunarMonthFmt.format(d).replace(/^闰/, '闰');
+      return LUNAR_MONTHS[m] || m;
+    }
+    return LUNAR_DAYS[day] || '';
+  } catch (e) { return ''; }
+}
+function copyText(text, okMsg) {
+  function done() { toast(okMsg || '已复制'); }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(); });
+  } else fallbackCopy();
+  function fallbackCopy() {
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) { toast('复制失败'); }
+    document.body.removeChild(ta);
+  }
+}
+
+/* ================= PDF 工资表 =================
+   canvas 按 A4 150dpi 绘制（中文用系统字体）→ JPEG 页 → buildPdfFromJpegs 封装
+   → 原生桥存「下载」文件夹并弹系统分享；浏览器里则直接下载。 */
+function sanitizeFilename(name) {
+  return String(name || '').replace(/[\\/:*?"<>|]/g, '').trim() || '记工';
+}
+/* showWage=true 显示工资版；false 隐藏工资版（无工资列、备注抹金额）。文件名不带显示/隐藏后缀，只留项目+月份/范围 */
+function finishReport(base, showWage) {
+  showWage = showWage !== false;
+  base.showWage = showWage;
+  base.summary = pdfSummary(base.totals);
+  if (!showWage) {
+    base.rows = base.rows.map(function (r) {
+      var c = {};
+      Object.keys(r).forEach(function (k) { c[k] = r[k]; });
+      c.notes = (r.notesHidden || []).slice();
+      return c;
+    });
+  }
+  return base;
+}
+function buildCalendarReport(showWage) {
+  var y = ui.calY, m = ui.calM, range = monthRange(y, m), cp = calProject();
+  var opt = { range: range, projectId: cp ? cp.id : null, fillDays: true };
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  return finishReport({
+    subtitle: ['项目：' + (cp ? cp.name : '全部项目'), '月份：' + y + '年' + m + '月',
+      '生成日期：' + todayStr()].join('　·　'),
+    rows: rows, totals: t, showProject: !cp,
+    filename: sanitizeFilename((cp ? cp.name : '全部项目') + '-' + y + '年' + m + '月') + '.pdf'
+  }, showWage);
+}
+function buildStatsReport(showWage) {
+  var range = presetRange(ui.statsPreset, new Date());
+  var sp = ui.statsProjId ? projById(ui.statsProjId) : null;
+  var opt = {
+    range: range, kind: ui.statsKind || null,
+    projectType: ui.statsProjType || null, projectId: sp ? sp.id : null, fillDays: false
+  };
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  var presetLab = { month: '本月', lastMonth: '上月', year: '今年', all: '全部时间' }[ui.statsPreset] || '本月';
+  var projLab = sp ? sp.name : (ui.statsProjType === 'team' ? '班组记工'
+    : ui.statsProjType === 'personal' ? '个人记工' : '全部项目');
+  var rangeLab = range ? range[0] + ' 至 ' + range[1] : '全部时间';
+  return finishReport({
+    subtitle: ['项目：' + projLab, '类型：' + (ui.statsKind ? KIND_LABEL[ui.statsKind] : '全部'),
+      '范围：' + presetLab + '（' + rangeLab + '）', '生成日期：' + todayStr()].join('　·　'),
+    rows: rows, totals: t, showProject: !sp,
+    filename: sanitizeFilename(projLab + '-' + (range ? range[0] + '至' + range[1] : '全部时间')
+      + (ui.statsKind ? '-' + KIND_LABEL[ui.statsKind] : '')) + '.pdf'
+  }, showWage);
+}
+
+/* 工人日历页 PDF：只含该工人该项目当月，头部注明项目与员工姓名，
+   文件名「项目名-员工姓名-2026年12月.pdf」 */
+function buildWorkerReportFor(showWage, projectId, name, y, m) {
+  var proj = projById(projectId);
+  var range = monthRange(y, m);
+  var opt = { range: range, projectId: projectId, worker: name, fillDays: true };
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  return finishReport({
+    subtitle: ['项目：' + (proj ? proj.name : '') + ' · ' + name, '月份：' + y + '年' + m + '月',
+      '生成日期：' + todayStr()].join('　·　'),
+    rows: rows, totals: t, showProject: false,
+    filename: sanitizeFilename((proj ? proj.name : '项目') + '-' + name + '-' + y + '年' + m + '月') + '.pdf'
+  }, showWage);
+}
+function buildWorkerReport(showWage) {
+  return buildWorkerReportFor(showWage, workerCal.projectId, workerCal.name, workerCal.y, workerCal.m);
+}
+
+var PDF_W = 1240, PDF_H = 1754, PDF_M = 72; /* A4 @150dpi */
+function pdfColumns(showProject, showWage) {
+  var cols = [{ key: 'date', label: '日期', w: showWage ? 238 : 262 }];
+  if (showProject) cols.push({ key: 'project', label: '项目', w: showWage ? 168 : 190 });
+  cols.push({ key: 'gong', label: '上班(个工)', w: showWage ? 138 : 190, align: 'center' });
+  cols.push({ key: 'ot', label: '加班(小时)', w: showWage ? 148 
