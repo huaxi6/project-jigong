@@ -1,4 +1,9 @@
-= false; return; }
+  try {
+    /* 双份冗余：先写备份键再写主键，任一写坏/中断另一份仍完整 */
+    localStorage.setItem(LS_BAK_KEY, text);
+    localStorage.setItem(LS_KEY, text);
+  } catch (e) { toast('保存失败：存储空间不足，可删掉照片或导出备份后清理'); return; }
+  if (suppressAutoBackupOnce) { suppressAutoBackupOnce = false; return; }
   dataLostSuspect = false; /* 用户已产生新数据，恢复自动备份 */
   scheduleAutoBackup();
 }
@@ -10,6 +15,13 @@ function applyImportedState(s, msg) {
   ui.statsProjId = ''; ui.statsWorker = '';
   applyTheme();
   save(); closeSheet(); render(); toast(msg);
+}
+function nativeBackupError() {
+  try {
+    if (window.AndroidBridge && AndroidBridge.getLastBackupError)
+      return String(AndroidBridge.getLastBackupError() || '');
+  } catch (e) {}
+  return loadMeta().lastAutoBackupFailReason || '';
 }
 /* 从自动备份恢复：优先读自定义备份文件/文件夹，读不到回退下载文件夹并提示；
    都读不到则引导手动选文件 */
@@ -39,7 +51,7 @@ function restoreFromAutoBackup() {
   var s = tryParseState(text);
   if (!s) {
     confirmSheet('从自动备份恢复', '没找到备份位置「' + backupDirLabel() + '」'
-      + (customFailed ? '（自定义备份位置可能已被删除或授权失效，建议重新选择备份位置）' : '')
+      + (customFailed ? '（' + backupFailHint(nativeBackupError()) + '）' : '')
       + '。可以点「选择备份文件」，手动选择自动备份（或之前导出的备份）导入。',
       '选择备份文件', function () {
         closeSheet();
@@ -48,7 +60,7 @@ function restoreFromAutoBackup() {
     return;
   }
   confirmSheet('从自动备份恢复',
-    (customFailed ? '自定义备份位置读不到，已改用下载文件夹里的备份。' : '')
+    (customFailed ? backupFailHint(nativeBackupError()) + '，已改用默认位置的备份。' : '')
     + '将用「' + source + '」自动备份里的 ' + s.projects.length + ' 个项目、'
     + s.records.length + ' 条记录覆盖当前数据，确定恢复？', '确定恢复', function () {
     applyImportedState(s, '已从自动备份恢复');
@@ -810,8 +822,3 @@ function viewStats() {
   if (ui.statsView === 'project') {
     var cardList = state.projects.filter(function (p) {
       return (!statsProj || p.id === statsProj.id) && (!ui.statsProjType || p.type === ui.statsProjType);
-    });
-    var cards = cardList.map(function (p) {
-      var b = s.byProject[p.id] || { wage: 0, jie: 0, jiesuan: 0, gong: 0, ot: 0, liangCount: 0, unsettled: 0 };
-      return '<div class="card"><div style="font-size:18px;font-weight:700">' + esc(p.name)
-        + ' <span class="gray" s

@@ -1,9 +1,3 @@
-des('wage'), '显示版有当日工资列');
-  eq(pageImgs.hiddenShowWage, false, '隐藏版showWage=false');
-  ok(!pageImgs.hiddenCols.includes('wage'), '隐藏版无当日工资列');
-  ok(/^测试-\d{4}年\d{1,2}月\.pdf$/.test(pageImgs.hiddenFilename) && !/显示|隐藏|工资|工地记工|项目记工/.test(pageImgs.hiddenFilename), '隐藏版文件名只含项目月份无后缀: ' + pageImgs.hiddenFilename);
-  eq(pageImgs.hiddenFilename, pageImgs.filename, '显示/隐藏两版文件名相同（均无后缀）');
-  ok(!pageImgs.hiddenNotes.includes('¥') && !/\d+(\.\d+)?\s*元/.test(pageImgs.hiddenNotes), '隐藏版备注无金额');
   ok(pageImgs.hiddenNotes.includes('工量 砌砖 10㎡'), '隐藏版备注保留工量数量');
   ok(!pageImgs.hiddenNotes.includes('借支') && !pageImgs.allNotes.includes('借支'), '显示/隐藏版PDF备注均无借支字样');
   ok(pageImgs.restRow.rest && !pageImgs.restRow.hasWork, 'PDF休息日行rest无上班（上班列显示休）');
@@ -573,7 +567,7 @@ des('wage'), '显示版有当日工资列');
   const installFakeBridge = () => page.evaluate(() => {
     window.__fileCapture = null; window.__dirCapture = null;
     window.AndroidBridge = {
-      getVersion: () => '1.0.25', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      getVersion: () => '1.0.26', getUpdateSource: () => '', setUpdateUiOpen: () => {},
       listStorageDir: (path) => JSON.stringify(
         !path || path === '/storage/emulated/0'
           ? { path: '/storage/emulated/0', parent: '', needPermission: false,
@@ -705,12 +699,12 @@ des('wage'), '显示版有当日工资列');
   await page.click('[data-act="auto-backup-now"]');
   await page.waitForTimeout(500);
   const failTxt = await text('#page');
-  ok(failTxt.includes('下载文件夹') && failTxt.includes('自定义位置失效，请重新选择'),
+  ok(failTxt.includes('下载文件夹') && failTxt.includes('自定义位置失效') && failTxt.includes('重新选择备份文件夹'),
     '自定义备份文件失效时回退下载文件夹且状态提示重新选择');
   await page.click('[data-act="restore-auto-backup"]');
   await page.waitForTimeout(350);
   const fbSheet = await text('#sheet');
-  ok(fbSheet.includes('自定义备份位置读不到') && fbSheet.includes('下载文件夹'),
+  ok(fbSheet.includes('自定义位置失效') && fbSheet.includes('下载文件夹'),
     '恢复回退下载文件夹时明确提示');
   await page.click('[data-act="confirm-ok"]');
   await page.waitForTimeout(500);
@@ -719,4 +713,29 @@ des('wage'), '显示版有当日工资列');
   await page.evaluate(() => {
     const s = JSON.parse(localStorage.getItem('jigong_v1'));
     s.backupFileUri = ''; s.backupFileName = '';
-    s.ba
+    s.backupDirUri = 'content://tree/test-dir'; s.backupDirName = '记工备份';
+    localStorage.setItem('jigong_v1', JSON.stringify(s));
+    localStorage.setItem('jigong_v1_bak', JSON.stringify(s));
+  });
+  await page.reload();
+  await page.waitForTimeout(500);
+  await installFakeBridge();
+  await page.click('[data-act="tab"][data-tab="mine"]');
+  await page.waitForTimeout(300);
+  ok((await text('#page')).includes('记工备份 / 记工自动备份.json'),
+    '旧文件夹位置显示兼容');
+  await page.click('[data-act="auto-backup-now"]');
+  await page.waitForTimeout(500);
+  const dirCap = await page.evaluate(() => window.__dirCapture && window.__dirCapture.uri);
+  ok(dirCap === 'content://tree/test-dir', '旧文件夹 URI 仍可自动备份写入');
+  await page.click('[data-act="restore-auto-backup"]');
+  await page.waitForTimeout(350);
+  ok((await text('#sheet')).includes('记工备份 / 记工自动备份.json'),
+    '旧文件夹恢复来源兼容');
+  await page.click('[data-act="confirm-ok"]');
+  await page.waitForTimeout(500);
+  ok((await text('#page')).includes('旧文件夹恢复'), '从旧文件夹恢复成功');
+  /* 恢复默认下载文件夹 */
+  await page.click('[data-act="backup-dir-open"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="backup-dir-default"]');

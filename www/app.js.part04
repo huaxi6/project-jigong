@@ -1,4 +1,4 @@
-择项目'); return; }
+  if (!proj) { toast('请选择项目'); return; }
   var showWage = batchPdf.showWage, y = batchPdf.y, m = batchPdf.m, pid = batchPdf.projectId;
   state.lastPdfShowWage = showWage;
   state.lastBatchProjectId = pid;
@@ -669,4 +669,7 @@ function openFlow(title, filterFn, isRestore) {
     html += flowItemHtml(r);
   });
   $('#overlay').innerHTML =
-    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="clos
+    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="close-overlay">‹</button>'
+    + '<div class="title" style="flex:1;text-align:center;font-size:19px;font-weight:700">' + esc(title) + '</div>'
+    + '<div style="width:40px"></div></div></div>'
+    + '<div class="ov-body">' + (html || '<div class="empty">暂无记录<br>点底部 + 记一笔</div>')

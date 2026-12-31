@@ -398,7 +398,7 @@ eq(L.parseGithubRelease({ tag_name: 'nightly' }, 'android'), null, '非版本tag
 
 /* v1.0.23 全新安装预置项目名 + 老数据不改名 */
 eq(L.DEFAULT_PROJECT_NAME, '未命名', '全新安装预置项目名为未命名');
-eq(L.APP_VERSION, '1.0.25', '版本号1.0.25');
+eq(L.APP_VERSION, '1.0.25', '安卓版本号保持1.0.25');
 const oldState = { role: 'leader', projects: [
     { id: 'a', name: '银川1', type: 'team', workers: ['张师傅'] },
     { id: 'b', name: '银川1', type: 'personal', workers: [] }],
@@ -438,4 +438,11 @@ eq(L.backupPlaceLabelFor({ backupFileUri: 'b64file', backupFileName: '记工备�
   '记工备份 / 记工自动备份 2.json', '冲突生成2号文件如实显示');
 eq(L.backupPlaceLabelFor({ backupDirUri: 'b64dir', backupDirName: '记工备份' }),
   '记工备份 / 记工自动备份.json', 'iOS文件夹位置标签');
+/* v1.0.26 iOS 失效原因透传 + 更新弹窗 */
+ok(L.shouldPromptUpdate('1.0.25', L.parseGithubRelease(
+  { tag_name: 'v1.0.26', assets: rel.assets }, 'ios'), null, '2027-01-01'),
+  'v1.0.25收到v1.0.26弹窗');
+eq(L.backupFailHint('系统拒绝访问所选位置'), '自定义位置失效：系统拒绝访问所选位置，请点「备份位置」重新选择备份文件夹', '失效提示带真实原因');
+eq(L.backupFailHint(''), '自定义位置失效，请点「备份位置」重新选择备份文件夹', '无原因时仍引导重选');
+eq(L.backupFailHint(null), '自定义位置失效，请点「备份位置」重新选择备份文件夹', '空原因不崩');
 console.log(`逻辑测试全部通过：${n} 条断言`);

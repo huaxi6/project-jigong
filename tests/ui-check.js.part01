@@ -709,4 +709,9 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   eq(pageImgs.summary.length, 2, 'PDF汇总只剩两项');
   ok(pageImgs.summary[0][0] === '上班总个工' && pageImgs.summary[1][0] === '加班总小时', 'PDF汇总为个工+加班');
   ok(!JSON.stringify(pageImgs.summary).includes('¥'), 'PDF汇总无金额');
-  ok(pageImgs.cols.inclu
+  ok(pageImgs.cols.includes('wage'), '显示版有当日工资列');
+  eq(pageImgs.hiddenShowWage, false, '隐藏版showWage=false');
+  ok(!pageImgs.hiddenCols.includes('wage'), '隐藏版无当日工资列');
+  ok(/^测试-\d{4}年\d{1,2}月\.pdf$/.test(pageImgs.hiddenFilename) && !/显示|隐藏|工资|工地记工|项目记工/.test(pageImgs.hiddenFilename), '隐藏版文件名只含项目月份无后缀: ' + pageImgs.hiddenFilename);
+  eq(pageImgs.hiddenFilename, pageImgs.filename, '显示/隐藏两版文件名相同（均无后缀）');
+  ok(!pageImgs.hiddenNotes.includes('¥') && !/\d+(\.\d+)?\s*元/.test(pageImgs.hiddenNotes), '隐藏版备注无金额');
