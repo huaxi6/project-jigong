@@ -1,3 +1,135 @@
+{ a.cancel(); });
+    return el.animate(
+      [{ transform: 'translateX(' + fromX + 'px)', opacity: 0.35 },
+       { transform: 'translateX(0)', opacity: 1 }],
+      { duration: dur || 280, easing: 'cubic-bezier(.32,.72,.24,1)' });
+  } catch (e) { return null; }
+}
+function animateOverlayIfPending() {
+  if (!pendingOverlayAnim) return;
+  var d = pendingOverlayAnim; pendingOverlayAnim = 0;
+  var ov = $('#overlay');
+  ov.style.display = ''; ov.style.pointerEvents = '';
+  slideEl(ov, d > 0 ? 56 : -56, 300);
+  window.__lastPageAnim = { type: 'overlay', dir: d, at: Date.now() };
+}
+function snapshotScreen() {
+  if (!ui.overlay || !currentScreen) return null;
+  if (currentScreen.type === 'form' && form) {
+    collectForm();
+    return { type: 'form', form: JSON.parse(JSON.stringify(form)) };
+  }
+  if (currentScreen.type === 'new') {
+    var nm = $('#np-name');
+    if (nm && editingProject) editingProject.name = nm.value;
+    return { type: 'new', project: editingProject };
+  }
+  return currentScreen;
+}
+function pushScreen(next) {
+  pendingOverlayAnim = 1; /* 二级页进入：右滑入 */
+  overlayExitToken++;
+  var prev = snapshotScreen();
+  if (prev) navStack.push(prev);
+  currentScreen = next;
+}
+function restoreScreen(scr) {
+  currentScreen = scr;
+  if (scr.type === 'form') { form = JSON.parse(JSON.stringify(scr.form)); renderForm(); }
+  else if (scr.type === 'settings') openProjectSettings(scr.pid, true);
+  else if (scr.type === 'new') { editingProject = scr.project; renderNewProject(); }
+  else if (scr.type === 'flow') openFlow(scr.title, scr.filterFn, true);
+  else if (scr.type === 'table') openProjectTable(scr.pid, scr.kind, true);
+  else if (scr.type === 'worker-table') openWorkerTable(scr.name, scr.kind, true);
+  else if (scr.type === 'worker-cal') openWorkerCalendar(scr.name, scr.projectId, true, scr.y, scr.m);
+  else if (scr.type === 'backup-settings') openBackupSettings(true);
+  else if (scr.type === 'notice') openNoticePage(true);
+  else if (scr.type === 'pdf-share') openPdfShare(scr.source, true);
+}
+/* 关闭当前二级页，退回进入它的页面；没有上一层则回 tab 页 */
+function popOverlay() {
+  var prev = navStack.pop();
+  if (prev) { pendingOverlayAnim = -1; restoreScreen(prev); render(); }
+  else { render(-1); closeOverlay(); }
+}
+function goTab(t) {
+  var dir = 0;
+  if (ui.tab !== t) {
+    var order = ['calendar', 'stats', 'projects', 'mine'];
+    dir = order.indexOf(t) > order.indexOf(ui.tab) ? 1 : -1;
+    if (tabStack[tabStack.length - 1] !== ui.tab) tabStack.push(ui.tab);
+    if (tabStack.length > 20) tabStack.shift();
+    ui.tab = t;
+  }
+  lastBackAt = 0;
+  render(dir);
+}
+window.handleBack = function () {
+  if (document.getElementById('notice-gate')) { toast('请先阅读并同意用户须知'); lastBackAt = 0; return true; }
+  var sh = $('#sheet');
+  if (sh && sh.classList.contains('show')) {
+    if (futureCtx) { futureReturn(); } else if (batchPicker) { bpReturn(); } else closeSheet(); /* 选择器抽屉返回先回批量页，逐层退 */
+    lastBackAt = 0; return true;
+  }
+  if (ui.overlay) { popOverlay(); lastBackAt = 0; return true; }
+  if (ui.tab !== 'calendar') {
+    var prev = null;
+    while (tabStack.length) { var t = tabStack.pop(); if (t !== ui.tab) { prev = t; break; } }
+    var order = ['calendar', 'stats', 'projects', 'mine'];
+    var dir = order.indexOf(prev || 'calendar') > order.indexOf(ui.tab) ? 1 : -1;
+    ui.tab = prev || 'calendar';
+    lastBackAt = 0;
+    render(dir);
+    return true;
+  }
+  var now = Date.now();
+  if (now - lastBackAt < 2000) { lastBackAt = 0; return false; }
+  lastBackAt = now;
+  toast('再按一次退出');
+  return true;
+};
+
+function tryParseState(raw) {
+  if (!raw) return null;
+  try { return normalizeState(JSON.parse(raw)); } catch (e) { return null; }
+}
+function loadMeta() {
+  try { return JSON.parse(localStorage.getItem(LS_META_KEY)) || {}; } catch (e) { return {}; }
+}
+function load() {
+  var raw = null, bakRaw = null;
+  try { raw = localStorage.getItem(LS_KEY); } catch (e) {}
+  var s = tryParseState(raw);
+  if (s) { noticeHasExistingData = true; return s; }
+  try { bakRaw = localStorage.getItem(LS_BAK_KEY); } catch (e) {}
+  var bak = tryParseState(bakRaw);
+  if (bak) { noticeHasExistingData = true; loadRecoveredFromBak = true; return bak; }
+  /* 主/备份键都读不出：若曾经有过数据或自动备份过，提示引导恢复，不静默当新装 */
+  if (raw || bakRaw || loadMeta().lastAutoBackupAt) { dataLostSuspect = true; noticeHasExistingData = true; }
+  var p = makeProject(DEFAULT_PROJECT_NAME, 'personal');
+  return { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', appearance: 'system', splashEnabled: true, calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', backupFileUri: '', backupFileName: '', backupDirPath: '', teamWorkers: [], projects: [p], records: [] };
+}
+/* 自动备份（v1.0.15）：数据变更防抖 2 秒后把完整备份 JSON 写到手机
+   「下载」文件夹固定文件（原生 MediaStore 同名覆盖），失败静默，
+   状态记在 meta 供「我的」页显示。 */
+var autoBackupTimer = 0, autoBackupManual = false, suppressAutoBackupOnce = false;
+/* 自定义备份位置显示名；未设置=默认下载文件夹 */
+function backupDirLabel() { return isIosApp() ? '本机 Documents / 记工自动备份.json' : backupPlaceLabelFor(state); }
+function hasCustomBackup() { return !isIosApp() && !!(state.backupDirPath || state.backupFileUri || state.backupDirUri); }
+function scheduleAutoBackup() {
+  if (dataLostSuspect) return; /* 数据疑似丢失未处理前不覆盖旧自动备份 */
+  clearTimeout(autoBackupTimer);
+  autoBackupTimer = setTimeout(function () { doAutoBackup(false); }, 2000);
+}
+function doAutoBackup(manual) {
+  var text = JSON.stringify(state, null, 2);
+  window.__lastAutoBackup = { name: AUTO_BACKUP_NAME, text: text, dirUri: state.backupDirUri || '', fileUri: state.backupFileUri || '', dirPath: state.backupDirPath || '' };
+  if (!isIosApp() && window.AndroidBridge && state.backupDirPath && AndroidBridge.autoBackupToPath) {
+    /* 任意文件夹真实路径：直接写该目录下固定文件；权限被收回/目录被删时
+       原生回退下载文件夹并标 customFailed */
+    autoBackupManual = !!manual;
+    try { AndroidBridge.autoBackupToPath(state.backupDirPath, AUTO_BACKUP_NAME, text); return; } catch (e) {}
+  }
   if (!isIosApp() && window.AndroidBridge && state.backupFileUri && AndroidBridge.autoBackupToFile) {
     /* 安卓自定义备份文件：直接覆写所选文件；文件被删/授权失效时原生
        自动回退下载文件夹并标 customFailed，不静默失败 */
@@ -180,6 +312,97 @@ function autoBackupStatusText() {
   var place = meta.lastAutoBackupPlace || backupDirLabel();
   return (meta.lastAutoBackupOk ? '上次备份 ' : '上次备份失败 ') + t + ' · ' + place
     + (meta.lastAutoBackupDirFailed ? '（' + backupFailHint(meta.lastAutoBackupFailReason) + '）' : '');
+}
+
+/* ===== 用户须知（v1.0.39 方案三浅色简洁卡片） =====
+   全文与 用户须知.md 一致，含数据丢失免责句；首次全新安装同意页与
+   「我的 → 用户须知」二级页共用同一份内容 */
+function noticeBodyHtml() {
+  return '<div class="notice-body">'
+    + '<h3>一、数据存在哪，会不会丢</h3><ul>'
+    + '<li>本 app 是<strong>离线单机</strong>的：没有账号、没有服务器，记工、统计、PDF、备份全在本机完成，没网也能用。</li>'
+    + '<li>数据存在手机本地。<strong>卸载 app、清除 app 数据、换手机不迁移，数据就会没</strong>，所以备份很重要。</li>'
+    + '<li>app 会<strong>自动备份</strong>：每次记工后约 2 秒、打开 app 时、切到后台时，自动把全部数据写成一个文件「<strong>记工自动备份.json</strong>」。安卓默认在「下载」文件夹，也可以在「我的 → 备份设置 → 备份位置」里选任意文件夹；苹果固定在本机 Documents，不能选位置。</li>'
+    + '<li>建议隔段时间把备份文件发到微信文件传输助手或存到网盘，多留一份保险。</li>'
+    + '<li>恢复数据：「我的 → 备份设置 → 从自动备份恢复」，或「导入备份」选以前导出的文件。恢复会覆盖当前数据，操作前先确认。</li>'
+    + '<li>换手机：旧手机「导出备份」→ 把文件传到新手机 → 新手机「导入备份」。</li></ul>'
+    + '<div class="notice-warn">任何人员因自身原因（卸载，换机，删除备份文件）等一系列造成的记工数据丢失，开发团队人员不负任何责任。</div>'
+    + '<h3>二、工人 / 班组长两种身份</h3><ul>'
+    + '<li>在「项目」页顶部点「我是工人 / 点击切换为班组长」切换。</li>'
+    + '<li><strong>工人身份</strong>：只看、只记自己的工。日历、统计、PDF 都只算本人，记工和借支时不会出现选工人。</li>'
+    + '<li><strong>班组长身份</strong>：可以添加工人、批量记工、批量生成每个工人的 PDF（一人一份）。</li>'
+    + '<li>两种身份共用同一份数据，切换不会丢记录。工人名单删掉只是从名单移除，历史记录还在。</li>'
+    + '<li>最多建 50 个项目，工人人数不限。</li></ul>'
+    + '<h3>三、记工和借支</h3><ul>'
+    + '<li>记工分<strong>点工、包工、工量</strong>三种。点工/包工可选 1 个工、选工天、选小时、上下午、休息；加班可选无加班、选工天、选小时。</li>'
+    + '<li>工钱按项目设置里的标准算（如 8 小时 = 1 个工 = 500 元），点工钱右边的标准可以改。</li>'
+    + '<li><strong>休息</strong>：选休息类型（正常休息、天气不好等），日历上显示红字「休」，不算工钱。</li>'
+    + '<li>日期可以多选，一次记多天。</li>'
+    + '<li>借支/结算单独记，借支当天日历日期右上角有<strong>绿点</strong>标记。</li>'
+    + '<li>日历上：金额是当天工钱，橙色小字是加班时长，红字「休」是休息。</li>'
+    + '<li>点日历某天可以看当天记录、补记、修改、删除。记错了点记录进去改，不用删了重记。</li>'
+    + '<li>备注和照片凭证都可以加，照片只存在本机。</li></ul>'
+    + '<h3>四、导出 PDF</h3><ul>'
+    + '<li>日历/统计页右上角「导出 PDF」，进去先选月份：可单选、多选、跨年，有本月/近 3 月/近 6 月/全年快捷选。</li>'
+    + '<li><strong>默认隐藏工资</strong>：不显示任何金额，备注里的钱也会抹掉。需要带工资时，点右上角切换「显示工资」。</li>'
+    + '<li>多个月可以「合并成一份」或「每月一份」。每月整月一页，不会断页。</li>'
+    + '<li>没上班、没加班的地方划横杠；休息显示红字「休」不写原因；借支不会出现在 PDF 备注里。</li>'
+    + '<li>文件名只有项目名和月份，不带工资字样。生成后可以分享到微信等，下载文件夹里也有一份。</li>'
+    + '<li>班组长批量 PDF：一人一份文件，默认不选工人，选谁生成谁的。</li></ul>'
+    + '<h3>五、更新和安装</h3><ul>'
+    + '<li>安卓新版<strong>直接覆盖安装</strong>即可，数据保留，不要先卸载。</li>'
+    + '<li>app 内有新版本会弹窗提醒，点「立即更新」下载安装；也可以在「我的」里手动检查更新。</li>'
+    + '<li>苹果版是未签名 IPA，需要用<strong>全能签</strong>签名安装，同样覆盖安装保留数据，不要卸载重装。全能签证书一般约一年有效，偶尔会掉签（app 打不开），掉签时重新签名覆盖安装，数据还在，千万别卸载；免费 Apple ID 签名只有 7 天有效。</li>'
+    + '<li>更新前建议先确认自动备份是最新时间（「我的 → 备份设置」能看到上次备份时间）。</li></ul>'
+    + '<h3>六、注意事项</h3><ul>'
+    + '<li>工钱算得对不对，取决于项目设置里的标准（几小时一个工、一个工多少钱），新建项目先把标准设对。</li>'
+    + '<li>隐藏工资 PDF 也请自己检查一遍再发给别人，备注是自己写的，写了敏感内容隐藏版只抹金额、不抹文字。</li>'
+    + '<li>主题颜色、深色模式、启动动画开关都在「我的」里，默认跟随系统深浅色。</li>'
+    + '<li>底栏可以按住拖动切换页面，普通点按也可以。</li>'
+    + '<li>返回键逐层返回，不会直接退出；在日历首页连按两次返回才退出。</li>'
+    + '<li>数据只在本机，手机丢了又没备份就找不回来，备份文件请多存一份到别处。</li></ul>'
+    + '</div>';
+}
+function showNoticeGate() {
+  if (document.getElementById('notice-gate')) return;
+  var gate = document.createElement('div');
+  gate.id = 'notice-gate';
+  gate.innerHTML = '<div class="ng-scroll">'
+    + '<div class="ng-icon" aria-hidden="true">记</div>'
+    + '<h1 class="ng-title">用户须知</h1>'
+    + '<p class="ng-sub">首次使用请阅读，同意后进入应用</p>'
+    + '<div class="ng-card">' + noticeBodyHtml() + '</div>'
+    + '<label class="ng-check"><input type="checkbox" id="notice-check" checked><span>我已阅读并同意以上须知</span></label>'
+    + '<button class="ng-agree" data-act="notice-agree">我同意，进入应用</button>'
+    + '<p class="ng-foot">仅首次弹出 · 之后可在「我的 → 用户须知」查看</p>'
+    + '</div>';
+  document.body.appendChild(gate);
+  var chk = gate.querySelector('#notice-check');
+  var btn = gate.querySelector('.ng-agree');
+  chk.addEventListener('change', function () { btn.disabled = !chk.checked; });
+}
+function agreeNotice() {
+  var chk = document.getElementById('notice-check');
+  if (chk && !chk.checked) { toast('请先勾选「我已阅读并同意以上须知」'); return; }
+  try { localStorage.setItem(LS_AGREE_KEY, '1'); } catch (e) {}
+  needNoticeGate = false;
+  var gate = document.getElementById('notice-gate');
+  if (gate && gate.parentNode) gate.parentNode.removeChild(gate);
+  save(); /* 同意后才落盘种子数据并触发自动备份 */
+  setTimeout(function () { checkGithubUpdate(false); }, 800);
+}
+function openNoticePage(isRestore) {
+  if (!isRestore) pushScreen({ type: 'notice' });
+  $('#overlay').innerHTML =
+    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="close-overlay" aria-label="返回">‹</button>'
+    + '<div class="title" style="flex:1;font-size:20px;font-weight:700">用户须知</div>'
+    + '<div style="width:40px"></div></div></div>'
+    + '<div class="ov-body"><div class="wrap" style="padding-top:6px">'
+    + '<div class="ng-card">' + noticeBodyHtml() + '</div>'
+    + '<p class="ng-foot" style="margin:14px 0 4px">项目记工 · 本地离线记工</p>'
+    + '</div></div>';
+  $('#overlay').classList.add('show'); animateOverlayIfPending();
+  ui.overlay = 'notice';
 }
 function save() {
   var text = JSON.stringify(state);
@@ -530,324 +753,4 @@ function buildWorkerReport(showWage) {
 /* A4 @150dpi，参数按一页预览（620x877 设计稿 x2）：边距30->60、行高20.5->41、
    字号12.5->25、表头26->52、汇总框56->112。单月整月一页，多月每页一月+末页总计。 */
 var PDF_W = 1240, PDF_H = 1754, PDF_M = 60;
-var PDF_ROW_H = 41, PDF_HEAD_H = 52, PDF_TOT_H = 56, PDF_SUM_H = 112;
-function pdfColumns(showProject, showWage) {
-  var cols = [{ key: 'date', label: '日期', w: showWage ? 252 : 302 }];
-  if (showProject) cols.push({ key: 'project', label: '项目', w: showWage ? 168 : 190 });
-  cols.push({ key: 'gong', label: '上班(个工)', w: showWage ? 150 : 190, align: 'center' });
-  cols.push({ key: 'ot', label: '加班(小时)', w: showWage ? 160 : 190, align: 'center' });
-  if (showWage) cols.push({ key: 'wage', label: '当日工资(元)', w: 190, align: 'right' });
-  var used = cols.reduce(function (a, c) { return a + c.w; }, 0);
-  cols.push({ key: 'note', label: '备注 / 其他', w: PDF_W - PDF_M * 2 - used });
-  var x = PDF_M;
-  cols.forEach(function (c) { c.x = x; x += c.w; });
-  return cols;
-}
-function wrapText(ctx, text, maxW) {
-  var lines = [], line = '';
-  String(text || '').split('').forEach(function (ch) {
-    if (ch === '\n') { lines.push(line); line = ''; return; }
-    if (line && ctx.measureText(line + ch).width > maxW) { lines.push(line); line = ch; }
-    else line += ch;
-  });
-  if (line || !lines.length) lines.push(line);
-  return lines;
-}
-var PDF_FONT = '"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif';
-/* 长文本自动缩字塞进一行（备注/项目名），缩到下限仍放不下才省略号，不撑高行 */
-function pdfFitText(ctx, text, maxW, base, min, bold) {
-  var size = base;
-  ctx.font = (bold ? 'bold ' : '') + size + 'px ' + PDF_FONT;
-  while (size > min && ctx.measureText(text).width > maxW) {
-    size -= 1;
-    ctx.font = (bold ? 'bold ' : '') + size + 'px ' + PDF_FONT;
-  }
-  if (ctx.measureText(text).width > maxW) {
-    var t = text;
-    while (t.length > 1 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1);
-    text = t + '…';
-  }
-  return text;
-}
-function pdfCnNum(n) {
-  var cn = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'];
-  return cn[n] || String(n);
-}
-function drawReportPages(report) {
-  var th = currentTheme(); /* PDF 表头/汇总 tint 跟随主题色，休字红不变 */
-  var cols = pdfColumns(report.showProject, report.showWage !== false);
-  var sections = (report.sections && report.sections.length > 1) ? report.sections : null;
-  /* 分页：多月每节一页+末页总计；单月/<=31行一页；其余（统计任意范围）按行流分页 */
-  var pages = [];
-  if (sections) {
-    sections.forEach(function (sec, i) { pages.push({ kind: 'month', sec: sec, first: i === 0 }); });
-    pages.push({ kind: 'grand' });
-  } else if (report.rows.length <= 31) {
-    pages.push({ kind: 'month', sec: null, first: true });
-  } else {
-    var perFirst = 31, perNext = 36, idx = 0, first = true;
-    while (idx < report.rows.length) {
-      var n = first ? perFirst : perNext;
-      pages.push({ kind: 'flow', rows: report.rows.slice(idx, idx + n), first: first,
-        last: idx + n >= report.rows.length });
-      idx += n; first = false;
-    }
-    if (!pages.length) pages.push({ kind: 'month', sec: null, first: true });
-  }
-  var totalPages = pages.length;
-
-  return pages.map(function (pg, pi) {
-    var cv = document.createElement('canvas');
-    cv.width = PDF_W; cv.height = PDF_H;
-    var ctx = cv.getContext('2d');
-    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, PDF_W, PDF_H);
-    ctx.textBaseline = 'middle';
-    if (pg.first) { ctx.fillStyle = th.primary; ctx.fillRect(0, 0, PDF_W, 14); }
-    /* 副标题一行，太长自动缩字 */
-    ctx.fillStyle = '#666'; ctx.textAlign = 'left';
-    var sub = pdfFitText(ctx, report.subtitle, PDF_W - PDF_M * 2, 25, 18, false);
-    ctx.fillText(sub, PDF_M, 62);
-    var ty = 84;
-    if (pg.first) {
-      /* 汇总框：只留上班总个工 / 加班总小时 */
-      var boxY = ty + 10, cellW = (PDF_W - PDF_M * 2) / 2;
-      ctx.fillStyle = mixWhite(th.primary, 0.94);
-      roundRect(ctx, PDF_M, boxY, PDF_W - PDF_M * 2, PDF_SUM_H, 20); ctx.fill();
-      ctx.strokeStyle = mixWhite(th.primary, 0.78); ctx.lineWidth = 2;
-      roundRect(ctx, PDF_M, boxY, PDF_W - PDF_M * 2, PDF_SUM_H, 20); ctx.stroke();
-      report.summary.forEach(function (it, i) {
-        var cx = PDF_M + i * cellW + 32;
-        ctx.fillStyle = '#7a8aa0'; ctx.font = '24px ' + PDF_FONT; ctx.textAlign = 'left';
-        ctx.fillText(it[0], cx, boxY + 32);
-        ctx.fillStyle = '#1a1a1a'; ctx.font = 'bold 36px ' + PDF_FONT;
-        ctx.fillText(it[1], cx, boxY + 78);
-      });
-      ty = boxY + PDF_SUM_H;
-    }
-    function monthTitle(title) {
-      ty += 42;
-      ctx.fillStyle = th.primary; ctx.font = 'bold 36px ' + PDF_FONT; ctx.textAlign = 'left';
-      ctx.fillText(title, PDF_M, ty);
-      ty += 36;
-    }
-    function tableHead() {
-      ctx.fillStyle = th.primary;
-      roundRect(ctx, PDF_M, ty, PDF_W - PDF_M * 2, PDF_HEAD_H, 12); ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.font = 'bold 25px ' + PDF_FONT;
-      cols.forEach(function (c) {
-        ctx.textAlign = c.align === 'center' ? 'center' : c.align === 'right' ? 'right' : 'left';
-        var tx = c.align === 'center' ? c.x + c.w / 2 : c.align === 'right' ? c.x + c.w - 16 : c.x + 16;
-        ctx.fillText(c.label, tx, ty + PDF_HEAD_H / 2 + 1);
-      });
-      ty += PDF_HEAD_H;
-    }
-    function drawRow(r, ri) {
-      var h = PDF_ROW_H;
-      if (ri % 2 === 1) { ctx.fillStyle = '#f7f9fc'; ctx.fillRect(PDF_M, ty, PDF_W - PDF_M * 2, h); }
-      var midY = ty + h / 2 + 1;
-      cols.forEach(function (c) {
-        ctx.font = '25px ' + PDF_FONT;
-        if (c.key === 'date') {
-          ctx.textAlign = 'left';
-          ctx.fillStyle = (r.weekday === '周日') ? '#e5484d' : '#1a1a1a';
-          ctx.fillText(r.date, c.x + 16, midY);
-          var dw = ctx.measureText(r.date).width;
-          ctx.fillStyle = '#999'; ctx.font = '23px ' + PDF_FONT;
-          ctx.fillText(r.weekday, c.x + 26 + dw, midY);
-        } else if (c.key === 'project') {
-          ctx.textAlign = 'left'; ctx.fillStyle = '#333';
-          var pt = r.projects.length ? pdfFitText(ctx, r.projects.join('、'), c.w - 24, 24, 16, false) : '—';
-          ctx.fillText(pt, c.x + 14, midY);
-        } else if (c.key === 'gong' && r.rest && !r.hasWork) {
-          ctx.textAlign = 'center'; ctx.fillStyle = '#e53935';
-          ctx.font = 'bold 28px ' + PDF_FONT;
-          ctx.fillText('休', c.x + c.w / 2, midY);
-        } else if (c.key === 'ot') {
-          ctx.textAlign = 'center';
-          var otTxt = pdfOtText(r);
-          ctx.fillStyle = otTxt === '—' ? '#bbb' : '#1a1a1a';
-          ctx.fillText(otTxt, c.x + c.w / 2, midY);
-        } else if (c.key === 'gong') {
-          ctx.textAlign = 'center';
-          ctx.fillStyle = r.hasWork ? '#1a1a1a' : '#bbb';
-          ctx.fillText(r.hasWork ? fmtNum(r.gong) : '—', c.x + c.w / 2, midY);
-        } else if (c.key === 'wage') {
-          ctx.textAlign = 'right';
-          ctx.fillStyle = r.hasWage ? th.primary : '#bbb';
-          ctx.font = (r.hasWage ? 'bold ' : '') + '25px ' + PDF_FONT;
-          ctx.fillText(r.hasWage ? fmtMoney(r.wage) : '—', c.x + c.w - 16, midY);
-        } else if (c.key === 'note') {
-          ctx.textAlign = 'left'; ctx.fillStyle = '#555';
-          if (r.notes.length) {
-            var nt = pdfFitText(ctx, r.notes.join('；'), c.w - 24, 24, 15, false);
-            ctx.fillText(nt, c.x + 14, midY);
-          }
-        }
-      });
-      ctx.strokeStyle = '#e8edf3'; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.moveTo(PDF_M, ty + h); ctx.lineTo(PDF_W - PDF_M, ty + h); ctx.stroke();
-      ty += h;
-    }
-    function totalsRow(label, t) {
-      ctx.fillStyle = mixWhite(th.primary, 0.94);
-      ctx.fillRect(PDF_M, ty, PDF_W - PDF_M * 2, PDF_TOT_H);
-      ctx.strokeStyle = th.primary; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(PDF_M, ty); ctx.lineTo(PDF_W - PDF_M, ty); ctx.stroke();
-      var midY = ty + PDF_TOT_H / 2 + 1;
-      cols.forEach(function (c) {
-        ctx.fillStyle = '#1a1a1a'; ctx.font = 'bold 26px ' + PDF_FONT;
-        if (c.key === 'date') { ctx.textAlign = 'left'; ctx.fillText(label, c.x + 16, midY); }
-        else if (c.key === 'gong') { ctx.textAlign = 'center'; ctx.fillText(fmtNum(t.gong), c.x + c.w / 2, midY); }
-        else if (c.key === 'ot') { ctx.textAlign = 'center'; ctx.fillText(fmtNum(t.ot), c.x + c.w / 2, midY); }
-        else if (c.key === 'wage') {
-          ctx.textAlign = 'right'; ctx.fillStyle = th.primary;
-          ctx.fillText(fmtMoney(t.wage), c.x + c.w - 16, midY);
-        }
-      });
-      ty += PDF_TOT_H;
-    }
-
-    if (pg.kind === 'grand') {
-      monthTitle(pdfCnNum(sections.length) + '个月总计');
-      var showWage = report.showWage !== false;
-      var gcols = [{ key: 'month', label: '月份', w: showWage ? 340 : 440 },
-        { key: 'gong', label: '上班(个工)', w: showWage ? 240 : 340, align: 'center' },
-        { key: 'ot', label: '加班(小时)', w: showWage ? 240 : 340, align: 'center' }];
-      if (showWage) gcols.push({ key: 'wage', label: '工资(元)', w: 300, align: 'right' });
-      var gx = PDF_M;
-      gcols.forEach(function (c) { c.x = gx; gx += c.w; });
-      var savedCols = cols; cols = gcols;
-      tableHead();
-      var growH = Math.max(41, Math.min(72,
-        Math.floor((PDF_H - 110 - ty - PDF_TOT_H) / Math.max(1, sections.length))));
-      sections.forEach(function (sec, i) {
-        if (i % 2 === 1) { ctx.fillStyle = '#f7f9fc'; ctx.fillRect(PDF_M, ty, PDF_W - PDF_M * 2, growH); }
-        var midY = ty + growH / 2 + 1, st = sec.totals;
-        gcols.forEach(function (c) {
-          ctx.fillStyle = '#1a1a1a'; ctx.font = '28px ' + PDF_FONT;
-          if (c.key === 'month') { ctx.textAlign = 'left'; ctx.fillText(sec.title, c.x + 16, midY); }
-          else if (c.key === 'gong') { ctx.textAlign = 'center'; ctx.fillText(fmtNum(st.gong), c.x + c.w / 2, midY); }
-          else if (c.key === 'ot') { ctx.textAlign = 'center'; ctx.fillText(fmtNum(st.ot), c.x + c.w / 2, midY); }
-          else if (c.key === 'wage') {
-            ctx.textAlign = 'right'; ctx.fillStyle = th.primary;
-            ctx.fillText(fmtMoney(st.wage), c.x + c.w - 16, midY);
-          }
-        });
-        ctx.strokeStyle = '#e8edf3'; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.moveTo(PDF_M, ty + growH); ctx.lineTo(PDF_W - PDF_M, ty + growH); ctx.stroke();
-        ty += growH;
-      });
-      /* 总计行复用 totalsRow（date 列位置放「总计」） */
-      var tcols = [{ key: 'date', x: gcols[0].x, w: gcols[0].w },
-        { key: 'gong', x: gcols[1].x, w: gcols[1].w },
-        { key: 'ot', x: gcols[2].x, w: gcols[2].w }];
-      if (showWage) tcols.push({ key: 'wage', x: gcols[3].x, w: gcols[3].w });
-      cols = tcols;
-      totalsRow('总计', report.totals);
-      cols = savedCols;
-    } else {
-      var rows = pg.sec ? pg.sec.rows : (pg.rows || report.rows);
-      var title = pg.sec ? pg.sec.title : report.monthTitle;
-      if (title) monthTitle(title);
-      else ty += 24;
-      tableHead();
-      if (!rows.length && pg.first) {
-        ctx.fillStyle = '#999'; ctx.font = '28px ' + PDF_FONT; ctx.textAlign = 'center';
-        ctx.fillText('暂无记录', PDF_W / 2, ty + 64);
-        ty += 128;
-      }
-      rows.forEach(function (r, ri) { drawRow(r, ri); });
-      if (pg.sec) totalsRow(pg.sec.title + '小计', pg.sec.totals);
-      else if (pg.kind === 'month' || pg.last) totalsRow('合计', report.totals);
-    }
-    /* 页脚 */
-    ctx.fillStyle = '#aaa'; ctx.font = '24px ' + PDF_FONT; ctx.textAlign = 'center';
-    ctx.fillText('第 ' + (pi + 1) + ' / ' + totalPages + ' 页', PDF_W / 2, PDF_H - 40);
-    return cv;
-  });
-}
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-function canvasJpegBytes(cv) {
-  var url = cv.toDataURL('image/jpeg', 0.88);
-  var b64 = url.slice(url.indexOf(',') + 1);
-  var bin = atob(b64), bytes = new Uint8Array(bin.length);
-  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return { data: bytes, width: cv.width, height: cv.height };
-}
-function bytesToBase64(bytes) {
-  var s = '', CH = 0x8000;
-  for (var i = 0; i < bytes.length; i += CH)
-    s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
-  return btoa(s);
-}
-function generatePdfBytes(report) {
-  var pages = drawReportPages(report);
-  return buildPdfFromJpegs(pages.map(canvasJpegBytes));
-}
-function generatePdfReport(report) {
-  toast('正在生成 PDF…');
-  setTimeout(function () {
-    try {
-      var bytes = generatePdfBytes(report);
-      if (window.AndroidBridge && AndroidBridge.sharePdf) {
-        AndroidBridge.sharePdf(report.filename, bytesToBase64(bytes));
-      } else {
-        var a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-        a.download = report.filename; a.click();
-        setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
-        toast('PDF 已生成：' + report.filename);
-      }
-    } catch (e) {
-      toast('PDF 生成失败：' + (e && e.message ? e.message : e));
-    }
-  }, 40);
-}
-/* 分享 PDF 选月份页（v1.0.32）：点分享直接进此页，右上角分段切换
-   显示/隐藏工资，每次进入默认隐藏；快捷+月份网格多选跨年，
-   合并一份（含各月表与总计）或每月一份多文件分享 */
-var pdfShare = null, pdfShareGenerating = false;
-function openPdfShare(source, isRestore) {
-  if (!isRestore || !pdfShare) {
-    var now = new Date();
-    var defY = source === 'calendar' ? ui.calY : now.getFullYear();
-    var defM = source === 'calendar' ? ui.calM : now.getMonth() + 1;
-    pdfShare = {
-      source: source, showWage: false, /* 默认隐藏，每次进入重置 */
-      year: defY, selected: [monthKey(defY, defM)],
-      merge: true, quick: (defY === now.getFullYear() && defM === now.getMonth() + 1) ? 'month' : ''
-    };
-    pushScreen({ type: 'pdf-share', source: source });
-  }
-  renderPdfShare();
-}
-function pdfShareTotals(scope, keys) {
-  var t = { gong: 0, ot: 0, wage: 0 };
-  keys.forEach(function (k) {
-    var p = parseMonthKey(k), sec = monthSection(scope, p[0], p[1]);
-    t.gong = round2(t.gong + sec.totals.gong);
-    t.ot = round2(t.ot + sec.totals.ot);
-    t.wage = round2(t.wage + sec.totals.wage);
-  });
-  return t;
-}
-function renderPdfShare() {
-  var scope = pdfScopeFor(pdfShare.source);
-  var now = new Date(), curKey = monthKey(now.getFullYear(), now.getMonth() + 1);
-  var keys = sortMonthKeys(pdfShare.selected);
-  var t = pdfShareTotals(scope, keys);
-  var body = $('#overlay .ov-body');
-  var scroll = body ? body.scrollTop : 0;
-  function wageBtn(v, label, on) {
-    return '<button class="ps-wage-btn' + (on ? ' on' : '') + '" data-act="pdfshare-wage" data-v="' + v + '">' + label + '</button>';
-  }
-  var chips = [['month', '本月'], ['3', '近3月'], ['6', '近6月'], ['year', '全年']].map(function (c) {
-    return '<button class="ps-chip' + (pdfShare.quick === c[0] ? ' on' : '')
+var PDF_ROW_H = 41, PDF_HEAD_H = 52, PDF_TOT_H = 56, PDF_SUM_H = 1

@@ -33,6 +33,15 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  /* 固定为 2027-01-15（月中）：种子日期1~6号为过去、16号起为未来，月初跑也不误判 */
+  await page.addInitScript(() => {
+    const RealDate = Date, base = new RealDate(2027, 0, 15, 12, 0, 0).getTime(), start = RealDate.now();
+    class FakeDate extends RealDate {
+      constructor(...a) { super(...(a.length ? a : [base + (RealDate.now() - start)])); }
+      static now() { return base + (RealDate.now() - start); }
+    }
+    window.Date = FakeDate;
+  });
   await page.route('https://api.github.com/**', route => route.fulfill({
     status: 200, contentType: 'application/json', body: '{"tag_name":"v0.0.1","assets":[]}' }));
   await page.goto(URL);
@@ -87,6 +96,25 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   const fadeAt = await page.evaluate(() => window.__splashFadeAt || 0);
   ok(fadeAt >= 1450 && fadeAt <= 2600, '启动页显示约1.5秒后淡出 fadeAt=' + Math.round(fadeAt));
 
+  /* v1.0.39 全新安装用户须知同意页（方案三）：全文+免责句，勾选控制按钮，同意进应用 */
+  const gateTxt = await text('#notice-gate');
+  ok(gateTxt.includes('用户须知') && gateTxt.includes('首次使用请阅读，同意后进入应用')
+    && gateTxt.includes('任何人员因自身原因（卸载，换机，删除备份文件）等一系列造成的记工数据丢失，开发团队人员不负任何责任')
+    && gateTxt.includes('六、注意事项') && gateTxt.includes('我同意，进入应用'), '全新安装弹用户须知全文含免责句');
+  ok(await page.evaluate(() => !localStorage.getItem('jigong_v1')), '同意前不落盘种子数据');
+  ok(await page.evaluate(() => window.handleBack()) === true
+    && await page.evaluate(() => !!document.getElementById('notice-gate')), '同意页返回键不退出不关闭');
+  await shot('88-notice-gate');
+  await page.click('#notice-check');
+  ok(await page.evaluate(() => document.querySelector('.ng-agree').disabled), '取消勾选同意按钮禁用');
+  await page.click('#notice-check');
+  ok(await page.evaluate(() => !document.querySelector('.ng-agree').disabled), '勾选后同意按钮可用');
+  await page.click('[data-act="notice-agree"]');
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(() => !document.getElementById('notice-gate')
+    && localStorage.getItem('jigong_notice_agreed_v1') === '1'
+    && !!localStorage.getItem('jigong_v1')), '点我同意进应用并落标记与数据');
+
   /* 1 日历页（首启预置未命名，本月0） */
   ok((await text('#page')).includes('本月工钱'), '日历页有本月工钱卡');
   ok((await text('#page')).includes('本月还未记工'), '空状态提示');
@@ -101,6 +129,29 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
     '切换按钮浅蓝胶囊无灰影（class改名）: ' + JSON.stringify(swLight));
   await shot('01-calendar');
 
+  /* v1.0.43 未来日期：点明天弹居中白卡，知道了关闭、回到今天记工进表单 */
+  await page.click('.cal-day[data-date="2027-01-16"]');
+  await page.waitForTimeout(300);
+  const futTxt = await text('#sheet');
+  ok(await page.evaluate(() => document.querySelector('#sheet').classList.contains('future-card'))
+    && futTxt.includes('还未到日期哦') && futTxt.includes('不能提前记工')
+    && futTxt.includes('今天 1月15日') && futTxt.includes('你点了 1月16日')
+    && futTxt.includes('知道了') && futTxt.includes('回到今天记工'),
+    '日历点未来日期弹居中白卡: ' + futTxt.replace(/\s+/g, ' '));
+  await shot('90-future-date');
+  await page.click('[data-act="future-ok"]');
+  await page.waitForTimeout(250);
+  ok(!(await page.evaluate(() => document.querySelector('#sheet').classList.contains('show'))),
+    '未来白卡知道了关闭回日历');
+  await page.click('.cal-day[data-date="2027-01-20"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="future-today"]');
+  await page.waitForTimeout(300);
+  ok((await text('#overlay')).includes('记工') && (await text('#overlay')).includes('2027年1月15日'),
+    '回到今天记工进今天表单');
+  await page.evaluate(() => window.handleBack());
+  await page.waitForTimeout(300);
+
   /* 点今天 -> 记工表单：1个工+加班3小时=750 */
   await page.click('.cal-day.today');
   await page.waitForTimeout(200);
@@ -109,7 +160,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   ok((await text('#overlay')).includes('点工'), '记工表单打开');
   await pickOtHours(3);
   await page.waitForTimeout(150);
-  ok((await text('#calc-line')).includes('750'), '点工1工+加班3小时自动算750: ' + await text('#calc-line'));
+  ok((await text('#calc-line')).includes('加班 3 小时 × 250 元') && (await text('#calc-line')).includes('750'), '点工公式加班带×总金额: ' + await text('#calc-line'));
   await shot('02-record-form');
   await page.click('[data-act="form-save"]');
   await page.waitForTimeout(300);
@@ -183,13 +234,36 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(200);
   const mine = await text('#page');
-  ok(mine.includes('检查更新') && mine.includes('备份设置') && !mine.includes('导出备份') && mine.includes('v1.0.37'), '我的页五项合并为备份设置入口+版本');
+  ok(mine.includes('检查更新') && mine.includes('备份设置') && !mine.includes('导出备份') && mine.includes('v1.0.46') && mine.includes('用户须知'), '我的页五项合并为备份设置入口+版本');
   await shot('10-mine');
+
+  /* v1.0.39 我的页用户须知入口：全文二级页，返回回我的 */
+  ok(await page.evaluate(() => document.querySelectorAll('[data-act="notice-open"]').length === 1
+    && !document.querySelector('.ind-notice-pill')
+    && !!document.querySelector('.ind-foot-notice .ind-notice-link')
+    && document.querySelector('.ind-foot-notice').textContent.includes('使用前请阅读')
+    && !document.querySelector('.rowline[data-act="notice-open"]')), '我的页须知入口=仅页脚链接无头部胶囊无列表行');
+  await page.click('.ind-notice-link');
+  await page.waitForTimeout(300);
+  const noticeTxt = await text('#overlay');
+  ok(noticeTxt.includes('用户须知') && noticeTxt.includes('开发团队人员不负任何责任')
+    && noticeTxt.includes('默认隐藏工资') && noticeTxt.includes('全能签'), '我的页须知全文可看');
+  await shot('89-notice-mine');
+  await page.click('[data-act="close-overlay"]');
+  await page.waitForTimeout(250);
+  ok((await text('#page')).includes('用户须知'), '须知页返回回我的页');
 
   /* 数据持久化：刷新后仍在 */
   await page.reload();
   await page.waitForTimeout(400);
   ok((await text('#page')).includes('750'), '刷新后数据保留（localStorage）');
+  ok(await page.evaluate(() => !document.getElementById('notice-gate')), '同意后刷新不再弹须知');
+  /* 覆盖更新老用户：清掉同意标记但保留数据，刷新仍不弹（已有数据视为已同意） */
+  await page.evaluate(() => localStorage.removeItem('jigong_notice_agreed_v1'));
+  await page.reload();
+  await page.waitForTimeout(500);
+  ok(await page.evaluate(() => !document.getElementById('notice-gate')
+    && localStorage.getItem('jigong_notice_agreed_v1') === '1'), '已有数据更新不弹须知并补标记');
 
   /* 8 返回键逐层回退（模拟安卓壳调用 window.handleBack） */
   const back = () => page.evaluate(() => window.handleBack());
@@ -522,170 +596,4 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.waitForTimeout(300);
   const cover = await page.evaluate(() => {
     const save = document.querySelector('#overlay [data-act="form-save"]').getBoundingClientRect();
-    const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight - 40);
-    return {
-      saveVisible: save.bottom <= window.innerHeight && save.height >= 48,
-      topIsOverlay: !!(el && el.closest && el.closest('#overlay'))
-    };
-  });
-  ok(cover.saveVisible, '二级页保存按钮不被底栏遮挡');
-  ok(cover.topIsOverlay, '二级页底栏区域被浮层盖住');
-  ok(await back() === true, '返回退记工表单');
-  await page.waitForTimeout(250);
-  /* 内容滚到底栏下方透出 + 截图：造多个项目让列表变长，把项目卡滚到栏下透出模糊文字
-     （默认数据每页只有一屏、栏下无内容；后续 PDF 段会重设数据，不受影响） */
-  await page.evaluate(() => {
-    const st = JSON.parse(localStorage.getItem('jigong_v1'));
-    const base = st.projects[0];
-    for (let i = 2; i <= 10; i++) {
-      const c = JSON.parse(JSON.stringify(base));
-      c.id = 'pglass' + i; c.name = '工地项目' + i; c.createdAt = i;
-      st.projects.push(c);
-    }
-    localStorage.setItem('jigong_v1', JSON.stringify(st));
-  });
-  await page.reload();
-  await page.waitForTimeout(500);
-  await page.click('[data-act="tab"][data-tab="projects"]');
-  await page.waitForTimeout(500);
-  const underBar = await page.evaluate(() => {
-    const p = document.getElementById('page');
-    p.scrollTop = 420; /* 中段滚动：项目卡正好经过底栏下方 */
-    return new Promise(res => setTimeout(() => {
-      const pill = document.querySelector('#tabbar .tab-pill').getBoundingClientRect();
-      const els = document.elementsFromPoint(pill.left + pill.width / 2, pill.top + pill.height / 2);
-      res({ under: els.some(e => e.closest && e.closest('#page')),
-            cardUnder: els.some(e => e.closest && e.closest('.card')) });
-    }, 120));
-  });
-  ok(underBar.under && underBar.cardUnder, '页面内容确实滚到底栏下方透出: ' + JSON.stringify(underBar));
-  await page.waitForTimeout(200);
-  await shot('19-tabbar-scroll');
-  /* 点按切换到统计：静止态高亮胶囊玻璃 + 对齐 */
-  await page.click('[data-act="tab"][data-tab="stats"]');
-  await page.waitForTimeout(550);
-  const glassStats = await page.evaluate(() => {
-    const g = document.querySelector('#tabbar .tab-glider'), on = document.querySelector('#tabbar .tab-btn.on');
-    const gr = g.getBoundingClientRect(), or2 = on.getBoundingClientRect(), cs = getComputedStyle(g);
-    return { tab: on.dataset.tab, dev: Math.abs((gr.left + gr.width / 2) - (or2.left + or2.width / 2)),
-      backdrop: cs.backdropFilter || cs.webkitBackdropFilter || '', bg: cs.backgroundImage,
-      pillBg: getComputedStyle(document.querySelector('#tabbar .tab-pill')).backgroundImage };
-  });
-  ok(glassStats.tab === 'stats' && glassStats.dev < 3 && glassStats.backdrop.includes('blur'),
-    '点按切统计高亮玻璃胶囊对齐: ' + JSON.stringify(glassStats));
-  await shot('39-tabbar-glass-stats');
-  /* 360 宽不挤不溢出 */
-  await page.setViewportSize({ width: 360, height: 740 });
-  await page.waitForTimeout(400);
-  const narrow = await page.evaluate(() => {
-    const tabs = [...document.querySelectorAll('#tabbar .tab-btn')];
-    return {
-      sw: document.documentElement.scrollWidth, iw: window.innerWidth,
-      minTabW: Math.min(...tabs.map(b => b.getBoundingClientRect().width)),
-      labelsFit: tabs.every(b => b.scrollWidth <= b.clientWidth + 1)
-    };
-  });
-  ok(narrow.sw <= narrow.iw + 1 && narrow.minTabW >= 48 && narrow.labelsFit,
-    '360宽底栏不溢出不截断: tab宽' + narrow.minTabW.toFixed(0));
-  await shot('20-tabbar-360');
-  await page.setViewportSize({ width: 412, height: 915 });
-
-  /* ===== v1.0.4/v1.0.5：PDF 分享（精简样式+显示/隐藏工资选择） ===== */
-  await page.evaluate(() => {
-    const now = new Date(), y = now.getFullYear(), m = now.getMonth() + 1;
-    const p = n => (n < 10 ? '0' : '') + n;
-    const d = day => y + '-' + p(m) + '-' + p(day);
-    const std = price => ({ hours: 8, price, otHours: 6, otMode: 'gong', otHourPrice: Math.round(price / 6 * 100) / 100 });
-    const proj = { id: 'ptest', name: '测试', type: 'personal', createdAt: 1, workers: [], dian: std(350), bao: std(260) };
-    const proj2 = { id: 'pyinchuan', name: '银川1', type: 'personal', createdAt: 2, workers: [], dian: std(500), bao: std(260) };
-    const rec = (id, date, kind, amount, extra) =>
-      Object.assign({ id, projectId: 'ptest', date, kind, amount, worker: '', note: '', photo: '', createdAt: Number(id.slice(1)) }, extra || {});
-    const state = {
-      role: 'worker', nickname: '张三', sort: 'created', hideMoney: false,
-      calProjectId: 'ptest', lastProjectId: 'ptest', projects: [proj, proj2],
-      records: [
-        rec('r1', d(1), 'dian', 525, { workGong: 1, otHours: 3 }),
-        rec('r2', d(2), 'bao', 260, { workGong: 1, otHours: 0 }),
-        rec('r3', d(2), 'liang', 350, { name: '砌砖', qty: 10, unit: '㎡', unitPrice: 35 }),
-        rec('r4', d(2), 'jiesuan', 1000, {}),
-        rec('r5', d(3), 'jie', 500, { category: '生活费', note: '预支生活费' }),
-        rec('r6', d(now.getDate()), 'dian', 525, { workGong: 1, otHours: 3 }),
-        rec('r8', d(4), 'rest', 0, { restType: '天气不好', fromKind: 'dian', workGong: 0, otHours: 0 }),
-        { id: 'r7', projectId: 'pyinchuan', date: d(1), kind: 'dian', amount: 500, workGong: 1, otHours: 0, worker: '', note: '', photo: '', createdAt: 7 }
-      ]
-    };
-    localStorage.setItem('jigong_v1', JSON.stringify(state));
-  });
-  await page.reload();
-  await page.waitForTimeout(500);
-  ok((await text('#page')).includes('测试'), 'PDF测试数据载入日历选中测试项目');
-
-  /* ===== v1.0.9：日历红休 + 加班时长（隐藏金额仍显示） ===== */
-  const calMarks = await page.evaluate(() => {
-    const now = new Date(), p2 = n => (n < 10 ? '0' : '') + n;
-    const ds = d => now.getFullYear() + '-' + p2(now.getMonth() + 1) + '-' + p2(d);
-    const cell = d => document.querySelector('.cal-day[data-date="' + ds(d) + '"]');
-    const st = JSON.parse(localStorage.getItem('jigong_v1'));
-    const otOf = d => st.records.filter(r => r.projectId === 'ptest' && r.date === ds(d)
-      && (r.kind === 'dian' || r.kind === 'bao')).reduce((a, r) => a + (r.otHours || 0), 0);
-    const restEl = cell(4).querySelector('.mark.rest');
-    const otEl = cell(1).querySelector('.mark.ot');
-    const heights = [...document.querySelectorAll('#page .cal-day')].map(b => b.getBoundingClientRect().height);
-    return {
-      restText: restEl && restEl.textContent, restColor: restEl && getComputedStyle(restEl).color,
-      otText: otEl && otEl.textContent, otColor: otEl && getComputedStyle(otEl).color,
-      expectOt: otOf(1), day2Ot: cell(2).querySelector('.mark.ot').textContent, expectDay2Ot: otOf(2),
-      minH: Math.min(...heights), maxH: Math.max(...heights),
-      otFits: otEl.scrollWidth <= otEl.clientWidth + 1 && otEl.getBoundingClientRect().width <= cell(1).getBoundingClientRect().width + 1,
-      jieDots3: cell(3).querySelectorAll('.jie-dot').length,
-      jieDotColor: (() => { const d = cell(3).querySelector('.jie-dot'); return d && getComputedStyle(d).backgroundColor; })(),
-      jieDotSize: (() => { const d = cell(3).querySelector('.jie-dot'); return d && d.getBoundingClientRect().width; })(),
-      jieDotsRest: cell(4).querySelectorAll('.jie-dot').length,
-      jieDotsOt: cell(1).querySelectorAll('.jie-dot').length,
-      jieDotsNone: cell(5).querySelectorAll('.jie-dot').length
-    };
-  });
-  ok(calMarks.restText === '休' && calMarks.restColor === 'rgb(229, 57, 53)',
-    '休息日休字红色: ' + calMarks.restColor);
-  ok(calMarks.otText === '加班' + calMarks.expectOt + '小时' && calMarks.otColor === 'rgb(245, 124, 0)',
-    '有加班日期显示橙色加班时长: ' + calMarks.otText);
-  ok(calMarks.expectDay2Ot > 0 || calMarks.day2Ot === '', '无加班日期不显示加班时长');
-  ok(calMarks.maxH - calMarks.minH < 1, '日期格高度统一预留: ' + calMarks.minH.toFixed(0) + 'px');
-  ok(calMarks.otFits, '加班时长文字不溢出日期格');
-  ok(calMarks.jieDots3 === 1 && calMarks.jieDotColor === 'rgb(29, 185, 84)'
-    && calMarks.jieDotSize >= 6 && calMarks.jieDotSize <= 8,
-    '借支日一个绿点: ' + calMarks.jieDotColor + ' ' + calMarks.jieDotSize + 'px');
-  ok(calMarks.jieDotsNone === 0 && calMarks.jieDotsRest === 0 && calMarks.jieDotsOt === 0,
-    '无借支/休息/加班日无绿点（不遮挡休与加班标记）');
-  /* 隐藏金额：¥**** 但加班时长照常显示 */
-  await page.click('[data-act="toggle-eye"]');
-  await page.waitForTimeout(250);
-  const hiddenMarks = await page.evaluate(() => {
-    const now = new Date(), p2 = n => (n < 10 ? '0' : '') + n;
-    const ds1 = now.getFullYear() + '-' + p2(now.getMonth() + 1) + '-01';
-    const c = document.querySelector('.cal-day[data-date="' + ds1 + '"]');
-    return { amt: c.querySelector('.mark:not(.ot)').textContent,
-             ot: c.querySelector('.mark.ot').textContent,
-             otVisible: getComputedStyle(c.querySelector('.mark.ot')).visibility,
-             jieDots: document.querySelectorAll('#page .cal-day .jie-dot').length };
-  });
-  ok(hiddenMarks.amt.includes('****'), '隐藏金额时日期金额为****: ' + hiddenMarks.amt);
-  ok(hiddenMarks.ot === calMarks.otText && hiddenMarks.otVisible === 'visible',
-    '隐藏金额时加班时长仍显示: ' + hiddenMarks.ot);
-  ok(hiddenMarks.jieDots === 1, '隐藏金额时借支绿点照常显示');
-  await shot('32-calendar-ot-hide');
-  await page.click('[data-act="toggle-eye"]');
-  await page.waitForTimeout(250);
-  ok((await page.evaluate(() => {
-    const now = new Date(), p2 = n => (n < 10 ? '0' : '') + n;
-    const c = document.querySelector('.cal-day[data-date="' + now.getFullYear() + '-' + p2(now.getMonth() + 1) + '-01"]');
-    return c.querySelector('.mark.ot').textContent;
-  })) === calMarks.otText, '显示金额时加班时长同样显示');
-  await page.evaluate(() => {
-    window.__pdfShare = null;
-    window.AndroidBridge = {
-      sharePdf: (name, b64) => { window.__pdfShare = { name, b64 }; },
-      setUpdateUiOpen: () => {}, getVersion: () => '1.0.15', getUpdateSource: () => ''
-    };
-  });
-  ok(await page.locator('[data-act="share-month"]').count() === 1, '主日历页分享按钮保留');
+    const el = document.elementFromPoint(window.innerWi

@@ -1,0 +1,641 @@
+(d.otMode === 'hour' && !(d.otHourPrice > 0)) { toast('加班小时价要大于 0'); break; }
+      stdEdit.project[stdEdit.kind] = d;
+      if (projById(stdEdit.project.id)) save();
+      var after = stdEdit.after; stdEdit = null;
+      closeSheet(); if (after) after();
+      toast('标准已保存'); break;
+    }
+    case 'worker-add':
+      inputSheet('添加工人', '工人姓名', '', '请输入姓名', function (val) {
+        if (!val) { toast('姓名不能为空'); return; }
+        if (editingProject.workers.indexOf(val) >= 0) { toast('已有这个工人'); return; }
+        editingProject.workers.push(val); save(); closeSheet();
+        openProjectSettings(editingProject.id, true);
+      }); break;
+    case 'worker-del':
+      editingProject.workers.splice(Number(el.dataset.i), 1); save();
+      openProjectSettings(editingProject.id, true); break;
+    case 'proj-delete': {
+      var p = editingProject;
+      var cnt = state.records.filter(function (r) { return r.projectId === p.id; }).length;
+      confirmSheet('删除项目', '确定删除「' + p.name + '」？该项目下 ' + cnt + ' 条记工/借支记录也会一起删除，不能恢复。',
+        '删除', function () {
+          state.projects = state.projects.filter(function (x) { return x.id !== p.id; });
+          state.records = state.records.filter(function (r) { return r.projectId !== p.id; });
+          if (state.calProjectId === p.id) state.calProjectId = '';
+          if (state.lastProjectId === p.id) state.lastProjectId = '';
+          if (ui.statsProjId === p.id) ui.statsProjId = '';
+          save(); closeSheet(); closeOverlay(); ui.tab = 'projects'; render(); toast('项目已删除');
+        }, true);
+      break;
+    }
+
+    /* 表单 */
+    case 'close-overlay': popOverlay(); break;
+    case 'close-sheet': if (batchPicker) bpReturn(); else closeSheet(); break;
+    case 'future-ok': futureReturn(); break;
+    case 'future-today': futureGoToday(); break;
+    case 'confirm-ok': { var cb = confirmCb; confirmCb = null; if (cb) cb(); break; }
+    case 'form-mode': collectForm(); form.mode = v; renderForm(); break;
+    case 'form-kind': collectForm(); form.kind = v; renderForm(); break;
+    case 'form-jiekind': collectForm(); form.jieKind = v; renderForm(); break;
+    case 'form-work-choice':
+      collectForm();
+      if (v === 'one') { form.workChoice = 'one'; renderForm(); }
+      else if (v === 'gong') openGongSheet('work');
+      else if (v === 'hours') openHoursSheet('work');
+      else if (v === 'rest') openRestSheet();
+      else if (v === 'half') openHalfSheet();
+      break;
+    case 'form-ot-choice':
+      collectForm();
+      if (form.workChoice === 'rest') break;
+      if (v === 'none') { form.otChoice = 'none'; renderForm(); }
+      else if (v === 'gong') openGongSheet('ot');
+      else if (v === 'hours') openHoursSheet('ot');
+      break;
+    case 'form-rest-type':
+      form.workChoice = 'rest'; form.restType = v; form.otChoice = 'none';
+      closeSheet(); renderForm(); break;
+    case 'form-half-type':
+      form.workChoice = 'half'; form.halfType = v;
+      closeSheet(); renderForm(); break;
+    case 'pick-chip': {
+      var inp = $('#pick-input'); if (inp) inp.value = v;
+      document.querySelectorAll('.pick-btn').forEach(function (b) {
+        b.classList.toggle('on', b.dataset.v === v);
+      });
+      break;
+    }
+    case 'pick-ok': {
+      var pv = num(($('#pick-input') || {}).value);
+      if (!(pv > 0)) { toast(pickTarget && pickTarget.kind === 'hours' ? '请选择或输入小时' : '请选择或输入个工数'); break; }
+      if (pickTarget.kind === 'gong') {
+        if (pickTarget.target === 'ot') { form.otChoice = 'gong'; form.otGongVal = String(pv); }
+        else { form.workChoice = 'gong'; form.workGongVal = String(pv); }
+      } else {
+        if (pickTarget.target === 'ot') { form.otChoice = 'hours'; form.otHoursVal = String(pv); }
+        else { form.workChoice = 'hours'; form.workHoursVal = String(pv); }
+      }
+      pickTarget = null;
+      closeSheet(); renderForm(); break;
+    }
+    case 'form-cat': collectForm(); form.category = form.category === v ? '' : v; renderForm(); break;
+    case 'form-project':
+      collectForm();
+      menuSheet('选择项目', state.projects.map(function (p) {
+        return [p.name + (p.type === 'team' ? '（班组）' : ''), 'form-project-set', p.id, p.id === form.projectId];
+      })); break;
+    case 'form-project-set':
+      form.projectId = v;
+      state.lastProjectId = v; save();
+      if (form.worker && formProject().workers.indexOf(form.worker) < 0
+          && rosterNames().indexOf(form.worker) < 0) form.worker = '';
+      closeSheet(); renderForm(); break;
+    case 'form-worker':
+      if (state.role !== 'leader') break; /* 工人身份不选工人 */
+      collectForm();
+      var wopts = formProject().workers.slice();
+      rosterNames().forEach(function (w) { if (wopts.indexOf(w) < 0) wopts.push(w); });
+      menuSheet('选择工人', [['不指定工人', 'form-worker-set', '', !form.worker]]
+        .concat(wopts.map(function (w) {
+          return [w, 'form-worker-set', w, w === form.worker];
+        }))); break;
+    case 'form-worker-set': form.worker = v; closeSheet(); renderForm(); break;
+    case 'form-date': openDatePick(); break;
+    case 'datepick-prev':
+      datePick.m--; if (datePick.m < 1) { datePick.m = 12; datePick.y--; } renderDatePick(); break;
+    case 'datepick-next':
+      datePick.m++; if (datePick.m > 12) { datePick.m = 1; datePick.y++; } renderDatePick(); break;
+    case 'datepick-day': {
+      var ds = el.dataset.date;
+      if (isFutureDate(ds, todayStr())) { showFutureDateSheet(ds, 'datepick'); break; }
+      var ix = datePick.sel.indexOf(ds);
+      if (datePick.single) datePick.sel = [ds];
+      else if (ix >= 0) datePick.sel.splice(ix, 1);
+      else datePick.sel.push(ds);
+      renderDatePick(); break;
+    }
+    case 'datepick-ok': {
+      var futOk = datePick.sel.filter(function (d) { return isFutureDate(d, todayStr()); })[0];
+      if (futOk) { showFutureDateSheet(futOk, 'datepick'); break; }
+      if (!datePick.sel.length) { toast('至少选一天'); break; }
+      form.dates = datePick.sel.slice().sort();
+      closeSheet(); renderForm(); break;
+    }
+    case 'form-photo': { var pf = $('#photo-file'); if (pf) pf.click(); break; }
+    case 'form-photo-del': collectForm(); form.photo = ''; renderForm(); break;
+    case 'form-save': saveForm(false); break;
+    case 'form-save-again': saveForm(true); break;
+    case 'form-delete-record':
+      confirmSheet('删除记录', '确定删除这条记录？不能恢复。', '删除', function () {
+        state.records = state.records.filter(function (r) { return r.id !== form.editId; });
+        save(); closeSheet(); popOverlay(); toast('已删除');
+      }, true);
+      break;
+
+    /* 班组总览 / 工人管理 / 批量记工 */
+    case 'team-worker-detail': openWorkerTable(el.dataset.name, ''); break;
+    case 'worker-table-kind': openWorkerTable(el.dataset.name, v, true); break;
+    case 'team-worker-record': openWorkerCalendar(el.dataset.name); break;
+    case 'wcal-prev':
+      workerCal.m--; if (workerCal.m < 1) { workerCal.m = 12; workerCal.y--; }
+      currentScreen = { type: 'worker-cal', name: workerCal.name, projectId: workerCal.projectId, y: workerCal.y, m: workerCal.m };
+      renderWorkerCalendar(); break;
+    case 'wcal-next': {
+      var wt = new Date();
+      if (workerCal.y === wt.getFullYear() && workerCal.m === wt.getMonth() + 1) break;
+      workerCal.m++; if (workerCal.m > 12) { workerCal.m = 1; workerCal.y++; }
+      currentScreen = { type: 'worker-cal', name: workerCal.name, projectId: workerCal.projectId, y: workerCal.y, m: workerCal.m };
+      renderWorkerCalendar(); break;
+    }
+    case 'wcal-ym': {
+      var witems = [], wnow = new Date();
+      for (var wi2 = 0; wi2 < 24; wi2++) {
+        var wd = new Date(wnow.getFullYear(), wnow.getMonth() - wi2, 1);
+        witems.push([wd.getFullYear() + '年' + (wd.getMonth() + 1) + '月', 'wcal-ym-set',
+          wd.getFullYear() + '-' + (wd.getMonth() + 1),
+          wd.getFullYear() === workerCal.y && wd.getMonth() + 1 === workerCal.m]);
+      }
+      menuSheet('选择月份', witems); break;
+    }
+    case 'wcal-ym-set': {
+      var wp = v.split('-'); workerCal.y = Number(wp[0]); workerCal.m = Number(wp[1]);
+      currentScreen = { type: 'worker-cal', name: workerCal.name, projectId: workerCal.projectId, y: workerCal.y, m: workerCal.m };
+      closeSheet(); renderWorkerCalendar(); break;
+    }
+    case 'wcal-proj': {
+      var wps = workerProjects(workerCal.name);
+      if (wps.length < 2) { toast(workerCal.name + '只在「' + (projById(workerCal.projectId) || {}).name + '」一个项目'); break; }
+      menuSheet('切换项目', wps.map(function (p) {
+        return [p.name, 'wcal-proj-set', p.id, p.id === workerCal.projectId];
+      })); break;
+    }
+    case 'wcal-proj-set':
+      workerCal.projectId = v;
+      currentScreen = { type: 'worker-cal', name: workerCal.name, projectId: v, y: workerCal.y, m: workerCal.m };
+      closeSheet(); renderWorkerCalendar(); break;
+    case 'wcal-day': openWorkerDaySheet(el.dataset.date); break;
+    case 'wcal-day-record':
+      closeSheet();
+      openForm({ mode: 'record', dates: [el.dataset.date], projectId: workerCal.projectId, worker: workerCal.name });
+      break;
+    case 'wcal-day-jie':
+      closeSheet();
+      openForm({ mode: 'jie', dates: [el.dataset.date], projectId: workerCal.projectId, worker: workerCal.name });
+      break;
+    case 'team-worker-jie':
+      openForm({ mode: 'jie', jieKind: 'jie', projectId: workerDefaultProjectId(el.dataset.name), worker: el.dataset.name }); break;
+    case 'team-worker-add': openWorkerSheet(null); break;
+    case 'team-worker-edit': openWorkerSheet(el.dataset.name); break;
+    case 'team-worker-save': saveWorkerSheet(); break;
+    case 'team-worker-delete': deleteWorker(el.dataset.name); break;
+    case 'batch-open': openBatchSheet(); break;
+    case 'batch-kind': collectBatch(); batch.kind = v; renderBatchSheet(); break;
+    case 'batch-work': collectBatch(); batch.workChoice = v; renderBatchSheet(); break;
+    case 'batch-ot': collectBatch(); batch.otChoice = v; renderBatchSheet(); break;
+    case 'batch-toggle-worker': {
+      collectBatch();
+      var wn = el.dataset.name, wi = batch.selected.indexOf(wn);
+      if (wi >= 0) batch.selected.splice(wi, 1); else batch.selected.push(wn);
+      renderBatchSheet(); break;
+    }
+    case 'batch-all':
+      collectBatch();
+      filteredWorkerNames(batch.q).forEach(function (n) {
+        if (batch.selected.indexOf(n) < 0) batch.selected.push(n);
+      });
+      renderBatchSheet(); break;
+    case 'batch-invert': {
+      collectBatch();
+      var shownB = filteredWorkerNames(batch.q);
+      batch.selected = batch.selected.filter(function (n) { return shownB.indexOf(n) < 0; })
+        .concat(shownB.filter(function (n) { return batch.selected.indexOf(n) < 0; }));
+      renderBatchSheet(); break;
+    }
+    case 'batch-save': saveBatch(null); break;
+    case 'batch-confirm-skip': saveBatch('skip'); break;
+    case 'batch-confirm-overwrite': saveBatch('overwrite'); break;
+    case 'batch-back': renderBatchSheet(); break;
+    case 'batch-date-open': openBatchDatePicker(); break;
+    case 'batch-project-open': openBatchProjectPicker('batch'); break;
+    case 'bpdf-project-open': openBatchProjectPicker('bpdf'); break;
+    case 'bpdf-month-open': openBatchMonthPicker(); break;
+    case 'bp-date-prev':
+      batchPicker.viewM--; if (batchPicker.viewM < 1) { batchPicker.viewM = 12; batchPicker.viewY--; }
+      renderBatchDatePicker(); break;
+    case 'bp-date-next':
+      batchPicker.viewM++; if (batchPicker.viewM > 12) { batchPicker.viewM = 1; batchPicker.viewY++; }
+      renderBatchDatePicker(); break;
+    case 'bp-date-set':
+      if (isFutureDate(v, todayStr())) { showFutureDateSheet(v, 'batchdate'); break; }
+      batch.date = v; batchPicker = null; renderBatchSheet(); break;
+    case 'bp-project-set': {
+      var fromP = batchPicker.from; batchPicker = null;
+      if (fromP === 'bpdf') { batchPdf.projectId = v; renderBatchPdfSheet(); }
+      else { batch.projectId = v; renderBatchSheet(); }
+      break;
+    }
+    case 'bp-month-prev': batchPicker.viewY--; renderBatchMonthPicker(); break;
+    case 'bp-month-next': batchPicker.viewY++; renderBatchMonthPicker(); break;
+    case 'bp-month-set':
+      batchPicker.selY = batchPicker.viewY; batchPicker.selM = Number(v);
+      renderBatchMonthPicker(); break;
+    case 'bp-month-ok':
+      batchPdf.y = batchPicker.selY; batchPdf.m = batchPicker.selM;
+      batchPicker = null; renderBatchPdfSheet(); break;
+    case 'batch-pdf-open': openBatchPdfSheet(); break;
+    case 'bpdf-toggle-worker': {
+      collectBatchPdf();
+      var bn = el.dataset.name, bi = batchPdf.selected.indexOf(bn);
+      if (bi >= 0) batchPdf.selected.splice(bi, 1); else batchPdf.selected.push(bn);
+      renderBatchPdfSheet(); break;
+    }
+    case 'bpdf-all':
+      collectBatchPdf();
+      filteredWorkerNames(batchPdf.q).forEach(function (n) {
+        if (batchPdf.selected.indexOf(n) < 0) batchPdf.selected.push(n);
+      });
+      renderBatchPdfSheet(); break;
+    case 'bpdf-invert': {
+      collectBatchPdf();
+      var shownP = filteredWorkerNames(batchPdf.q);
+      batchPdf.selected = batchPdf.selected.filter(function (n) { return shownP.indexOf(n) < 0; })
+        .concat(shownP.filter(function (n) { return batchPdf.selected.indexOf(n) < 0; }));
+      renderBatchPdfSheet(); break;
+    }
+    case 'bpdf-wage': collectBatchPdf(); batchPdf.showWage = v !== 'hide'; renderBatchPdfSheet(); break;
+    case 'bpdf-generate': generateBatchPdfs(); break;
+
+    /* 我的 */
+    case 'theme-open': openThemeSheet(); break;
+    case 'theme-set':
+      state.theme = themeById(v).id; save(); applyTheme(); render(); openThemeSheet(); break;
+    case 'appearance-open': openAppearanceSheet(); break;
+    case 'appearance-set':
+      state.appearance = appearanceById(v).id; save(); applyAppearance(); render(); openAppearanceSheet(); break;
+    case 'splash-toggle':
+      state.splashEnabled = !state.splashEnabled; save(); render();
+      if (window.AndroidBridge && AndroidBridge.setSplashEnabled) {
+        try { AndroidBridge.setSplashEnabled(!!state.splashEnabled); } catch (e) {}
+      }
+      toast(state.splashEnabled ? '启动动画已开启' : '启动动画已关闭，打开直接进日历'); break;
+    case 'edit-nickname':
+      inputSheet('昵称', '昵称', state.nickname || '', '请输入昵称', function (val) {
+        state.nickname = val; save(); closeSheet(); render();
+      }); break;
+    case 'backup-settings-open': openBackupSettings(); break;
+    case 'notice-open': openNoticePage(); break;
+    case 'notice-agree': agreeNotice(); break;
+    case 'export-data': {
+      var text = JSON.stringify(state, null, 2);
+      var fname = '项目记工备份-' + todayStr() + '.json';
+      if (window.AndroidBridge && AndroidBridge.saveFile) AndroidBridge.saveFile(fname, text);
+      else {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        a.download = fname; a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+        toast('备份已导出');
+      }
+      break;
+    }
+    case 'import-data': { var f2 = $('#import-file'); if (f2) f2.click(); break; }
+    case 'auto-backup-now': doAutoBackup(true); break;
+    case 'backup-dir-open': {
+      if (isIosApp()) {
+        /* iOS 删除自定义备份位置：弹窗只保留默认项 */
+        openSheet(sheetHead('备份位置') + '<div class="sh-body">'
+          + '<div class="gray" style="font-size:13.5px;line-height:1.6;margin:2px 0 10px">'
+          + '自动备份固定存本机 Documents 的「记工自动备份.json」，记工数据变更后自动更新，可从自动备份一键恢复。</div>'
+          + '<button class="menu-item" data-act="backup-dir-default"><span>使用默认本机 Documents</span>'
+          + '<span class="tick">✓</span></button>'
+          + '</div>');
+        break;
+      }
+      var metaBk = loadMeta();
+      var guide = '备份可以存到手机任意位置：点「选择任意文件夹」在 app 里浏览全部文件夹（下载、Documents、微信目录等），进入或新建任意文件夹后点「备份到此文件夹」即可，之后自动更新那里的「记工自动备份.json」。第一次需打开一次「所有文件访问」权限。';
+      openSheet(sheetHead('备份位置') + '<div class="sh-body">'
+        + (metaBk.lastAutoBackupDirFailed
+          ? '<div style="font-size:14px;line-height:1.6;color:#c62828;margin:2px 0 10px">⚠ '
+            + esc(backupFailHint(metaBk.lastAutoBackupFailReason)) + '</div>' : '')
+        + '<div class="gray" style="font-size:13.5px;line-height:1.6;margin:2px 0 10px">' + guide + '</div>'
+        + '<button class="menu-item" data-act="backup-browse"><span>选择任意文件夹…</span>'
+        + (hasCustomBackup() ? '<span class="tick">✓</span>' : '') + '</button>'
+        + '<button class="menu-item" data-act="backup-dir-pick"><span>用系统选择器选保存位置…</span></button>'
+        + '<button class="menu-item" data-act="backup-dir-default"><span>使用默认下载文件夹</span>'
+        + (!hasCustomBackup() ? '<span class="tick">✓</span>' : '') + '</button>'
+        + '</div>');
+      break;
+    }
+    case 'backup-dir-pick': {
+      if (isIosApp()) break;
+      if (window.AndroidBridge && AndroidBridge.pickBackupFile) {
+        try { AndroidBridge.pickBackupFile(); } catch (e) { toast('打开保存位置选择失败'); }
+      } else if (window.AndroidBridge && AndroidBridge.pickBackupDir) {
+        try { AndroidBridge.pickBackupDir(); } catch (e) { toast('打开文件夹选择器失败'); }
+      } else toast('在 app 里打开才能选择备份位置');
+      break;
+    }
+    case 'backup-file-pick': {
+      if (window.AndroidBridge && AndroidBridge.pickBackupFile) {
+        try { AndroidBridge.pickBackupFile(); } catch (e) { toast('打开保存位置选择失败'); }
+      } else toast('在 app 里打开才能选择备份位置');
+      break;
+    }
+    case 'backup-browse': openBackupBrowser(state.backupDirPath || ''); break;
+    case 'backup-browse-dir': openBackupBrowser(v); break;
+    case 'backup-grant':
+      if (window.AndroidBridge && AndroidBridge.requestAllFilesAccess) {
+        try { AndroidBridge.requestAllFilesAccess(); } catch (e) { toast('打开权限设置失败'); }
+      } else toast('在 app 里打开才能授权');
+      break;
+    case 'backup-mkdir':
+      inputSheet('新建文件夹', '在「' + browsePath + '」里新建', '', '文件夹名称', function (val) {
+        if (!val) { openBackupBrowser(browsePath); return; }
+        var okMk = false;
+        try { okMk = !!(window.AndroidBridge && AndroidBridge.makeStorageDir && AndroidBridge.makeStorageDir(browsePath, val)); } catch (e) {}
+        toast(okMk ? '已新建「' + val + '」' : '新建失败，换个名字试试');
+        openBackupBrowser(okMk ? (browsePath.replace(/\/+$/, '') + '/' + val) : browsePath);
+      });
+      break;
+    case 'backup-use-dir': window.__backupPathPicked(browsePath); break;
+    case 'backup-dir-default': {
+      var iosDef = isIosApp();
+      state.backupDirUri = ''; state.backupDirName = '';
+      state.backupFileUri = ''; state.backupFileName = '';
+      state.backupDirPath = '';
+      if (iosDef) clearIosCustomBackup();
+      save(); closeSheet(); render(); refreshBackupSettings();
+      toast(iosDef ? '已使用默认本机 Documents' : '已恢复默认下载文件夹');
+      break;
+    }
+    case 'restore-auto-backup': restoreFromAutoBackup(); break;
+    case 'check-update':
+      checkGithubUpdate(true);
+      break;
+    case 'update-now': {
+      var pu = pendingUpdate;
+      closeSheet();
+      if (pu) {
+        if (updatePlatform() === 'ios') {
+          toast('正在打开下载页，下载 IPA 后用全能签签名安装');
+          openExternal(pu.downloadUrl || pu.pageUrl);
+        } else if (pu.downloadUrl) {
+          if (window.AndroidBridge && AndroidBridge.downloadUpdate) startUpdateDownload(pu);
+          else openExternal(pu.downloadUrl);
+        } else openExternal(pu.pageUrl);
+      }
+      break;
+    }
+    case 'update-later':
+      if (pendingUpdate) {
+        try { localStorage.setItem(LS_SNOOZE_KEY, JSON.stringify({ version: pendingUpdate.version, date: todayStr() })); } catch (e) {}
+      }
+      closeSheet();
+      break;
+    case 'update-cancel':
+      if (window.AndroidBridge && AndroidBridge.cancelUpdateDownload) AndroidBridge.cancelUpdateDownload();
+      updDl = null; closeSheet(); updBadge();
+      toast('已取消下载');
+      break;
+    case 'update-bg':
+      if (updDl) { updDl.bg = true; closeSheet(); updBadge(); toast('后台下载中，完成后提醒安装'); }
+      break;
+    case 'update-reopen':
+      if (updDl) { updDl.bg = false; showUpdateDownloadSheet(); }
+      break;
+    case 'update-install':
+      if (window.AndroidBridge && AndroidBridge.installDownloadedUpdate) AndroidBridge.installDownloadedUpdate();
+      break;
+    case 'show-changelog':
+      showChangelogSheet();
+      break;
+    case 'clear-data':
+      confirmSheet('清空全部数据', '将删除全部项目和记工记录，不能恢复。建议先导出备份。确定清空？', '确定清空', function () {
+        confirmSheet('再次确认', '真的要清空全部数据吗？', '清空', function () {
+          var p = makeProject(DEFAULT_PROJECT_NAME, 'personal');
+          state = { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', appearance: 'system', splashEnabled: true, calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', backupFileUri: '', backupFileName: '', backupDirPath: '', teamWorkers: [], projects: [p], records: [] }; ui.statsProjId = ''; ui.statsWorker = '';
+          applyAppearance();
+          suppressAutoBackupOnce = true; /* 清空不覆盖下载文件夹里的自动备份，留作后悔药 */
+          save(); closeSheet(); render(); toast('已清空（自动备份文件保留，可恢复）');
+        }, true);
+      }, true);
+      break;
+  }
+});
+
+
+/* ================= GitHub 自动更新 ================= */
+var LS_SNOOZE_KEY = 'jigong_update_snooze';
+var pendingUpdate = null;
+var updateCheckingJs = false;
+function updatePlatform() {
+  if (window.AndroidBridge && AndroidBridge.isIOS) return 'ios';
+  if (/iPhone|iPad|iPod/i.test(navigator.userAgent || '')) return 'ios';
+  return 'android';
+}
+function currentAppVersion() {
+  try {
+    if (window.AndroidBridge && AndroidBridge.getVersion) return AndroidBridge.getVersion() || APP_VERSION;
+  } catch (e) {}
+  return APP_VERSION;
+}
+function openExternal(url) {
+  if (window.AndroidBridge && AndroidBridge.openUrl) { AndroidBridge.openUrl(url); return; }
+  window.open(url, '_blank');
+}
+function showUpdateSheet(info) {
+  pendingUpdate = info;
+  var ios = updatePlatform() === 'ios';
+  var items = parseChangelogItems(info.notes);
+  if (!items.length) items = [{ tag: '更新', cls: 'other', text: '本次更新日志见 GitHub 发布页' }];
+  openSheet('<div class="upd-grab"></div><div class="upd-wrap">'
+    + '<div class="upd-top"><div class="upd-icon">记</div><div>'
+    + '<div class="upd-title">发现新版本 v' + esc(info.version) + '</div>'
+    + '<div class="upd-sub">当前 v' + esc(currentAppVersion())
+    + (info.size ? ' · 安装包 ' + fmtBytes(info.size) : '') + '</div></div></div>'
+    + '<div class="cl-list">' + clItemsHtml(items) + '</div>'
+    + '<div class="cl-note">' + (ios
+        ? '点立即更新下载 IPA，再用全能签签名覆盖安装，记工数据保留（别先卸载）'
+        : '点立即更新后在本抽屉内显示下载进度，覆盖安装记工数据保留') + '</div>'
+    + '<button class="btn-primary cl-big" data-act="update-now">立即更新</button>'
+    + '<button class="cl-later" data-act="update-later">稍后再说</button></div>');
+}
+var CHANGELOG_HISTORY = "v1.0.46（2027-01-01）\n【适配】全机型适配：小屏360/大屏430/折叠屏/平板/横屏都排版正常，内容加宽无两侧灰边，小屏主题设置不再竖排重叠，横屏底栏紧凑保存按钮不被遮，安全区避让\n\nv1.0.45（2027-01-01）\n【修复】桌面图标满幅适配：牛仔纹理铺满图标，口袋缝线不再被桌面遮罩裁切、没有内缩留边\n\nv1.0.44（2027-01-01）\n【优化】app 图标换新：牛仔丹宁口袋配橙色缝线与大字「记工」，桌面一眼能找到\n\nv1.0.43（2027-01-01）\n【优化】更新日志只显示当前版本，不再显示旧版本日志\n【新增】未来日期不能提前记工：日历点未来日期弹「还未到日期哦」居中白卡，可回到今天记工，日期多选/批量记工同样拦截\n\nv1.0.42（2027-01-01）\n【优化】记工公式加班×后面改为自动计算的加班总金额：如加班 2 小时 × 166.67 元、加班 3 小时 × 250 元（点工/包工、选工天/选小时、批量记工一致）\n\nv1.0.41（2027-01-01）\n【优化】记工公式加班部分带单价：如上班 1 个工 × 500 元，加班 2 小时 × 83.33 元，共 ¥666.67（点工/包工、选工天/选小时、批量记工一致）\n\nv1.0.40（2027-01-01）\n【优化】我的页删除头部「须知」胶囊，用户须知只保留页脚《用户须知》链接\n\nv1.0.39（2027-01-01）\n【新增】用户须知：首次全新安装先阅读同意后进入应用，已安装/更新不弹，「我的」里可随时查看全文（含数据丢失免责说明）\n\nv1.0.38（2027-01-01）\n【修复】工人身份记工/记借支不再显示选择工人，保存只记本人；项目设置工人名单仅班组长身份显示，班组长选工人不变\n\nv1.0.37（2027-01-01）\n【优化】日历页与我的页重构为安全橙工业风：黑橙警示条、黑卡汇总、硬阴影项目卡、黑头像主题圈、分组卡片，版式固定主色跟随主题，深浅色适配\n\nv1.0.36（2027-01-01）\n【优化】班组长批量记工/批量生成 PDF 选择器重构为夜空星轨抽屉：选日期日历网格带昨天/今天/明天快捷，选项目列表勾选带工人人数与点工单价，选月份年份切换12月网格未来月份置灰，不再弹系统白绿弹窗，深浅色适配、返回逐层\n\nv1.0.35（2027-01-01）\n【优化】PDF 当天上班没记加班时，加班列划横杠不再显示 0，合计不变\n【优化】日历顶行星轨星座动态装饰：虚线星轨流动、星点闪烁、星座连线微光，浅色浅蓝金月\n\nv1.0.34（2027-01-01）\n【修复】工人身份生成 PDF 不再出现班组长员工姓名，工人身份日历/统计/PDF 只算本人记录，不再误算班组工钱个工\n【优化】PDF 每月整月一页：单月一页、多月每页一月加末页总计，备注过长自动缩字不撑页\n【优化】导出 PDF 按钮上移顶行右上角小胶囊，月份行居中，统计页同步\n\nv1.0.33（2027-01-01）\n【优化】分享按钮重构为蓝色胶囊「导出 PDF」，日历/统计右上角一眼可见，主题色跟随、深浅色适配\n\nv1.0.32（2027-01-01）\n【优化】分享 PDF 改为选月份页：点分享直接选月份（快捷本月/近3月/近6月/全年，可多选跨年），右上角切换显示/隐藏工资、默认隐藏，可合并一份或每月一份\n\nv1.0.31（2027-01-01）\n【优化】备份设置二级页：我的页五项备份合并为「备份设置」一项，点进二级页彩色图标列表，入口显示上次自动备份时间\n【修复】日历查看项目「切换」按钮灰色阴影遮涂：改浅蓝胶囊，深浅色都干净\n【优化】启动页全屏：夜空铺满透明状态栏白图标无白边，结束恢复深浅配色，关闭启动动画不闪\n\nv1.0.30（2027-01-01）\n【新增】深色模式：我的页外观设置可选浅色/深色/跟随系统，全 app 深色适配，主题色与标记色保持可读，PDF 仍白底\n【优化】页面切换滑动动画：底栏切页按方向左右滑入，二级页右滑入、返回左滑出\n【新增】启动动画：深蓝夜空星点，图标放大光圈扩散，显示1.5秒淡出进日历（数据后台同时加载，我的页可关闭）\n\nv1.0.29（2027-01-01）\n【新增】发现新版本改为底部毛玻璃抽屉：日志条目列表，点立即更新原地变下载进度（百分比/大小/速度/三段状态，可取消、可后台下载）\n【优化】历史更新日志改为版本卡片：当前版本高亮，新增/优化/修复彩色标签\n【修复】iPhone 备份位置只保留默认本机 Documents，删除自定义选项与失效提示\n\nv1.0.25（2027-01-01）\n【修复】iPhone 自定义备份位置失效：改选备份文件夹稳定覆写，已选文件位置直写修复不用重选\n\nv1.0.24（2027-01-01）\n【修复】备份位置真正任意选：app 内置文件夹浏览器，任意目录可进、可新建、可选定（第一次需打开所有文件访问权限）\n\nv1.0.23（2026-12-31）\n【修复】安卓自定义备份位置选不中：改为选保存位置创建「记工自动备份.json」，下载/Documents 等任意位置可存，之后自动覆写更新\n\nv1.0.22（2026-12-31）\n【修复】全新安装预置项目名改为「未命名」（已有数据不改名、记录不动）\n【修复】自定义备份文件夹选不中：安卓/iOS 选择步骤写明，授权保存修复，失败明确提示\n\nv1.0.21（2026-12-31）\n【新增】GitHub 自动更新：打开 app 自动检查新版本并弹窗，点立即更新下载覆盖安装，不再需要粘贴更新源\n【新增】自动备份可自定义选择文件夹路径（我的页「备份文件夹」），不再只能存下载文件夹\n【新增】iOS 版（IPA）：苹果手机可用全能签签名安装，功能与安卓一致\n\nv1.0.20（2026-12-31）\n【适配】适配 iPhone 15 Pro Max 大屏尺寸与安全区（灵动岛/Home 指示条避让）\n\nv1.0.19（2026-12-31）\n【优化】工人日历页去掉分享按钮，PDF 统一走批量生成\n\nv1.0.18（2026-12-31）\n【新增】班组长模式批量生成多人员工 PDF\n【优化】批量记工与批量生成 PDF 默认不勾选工人，自己勾选（全选按钮保留）\n【新增】工人列表与批量操作支持搜索\n\nv1.0.17（2026-12-31）\n【新增】班组总览点记工打开工人日历页，可按工人生成 PDF\n\nv1.0.16（2026-12-31）\n【新增】班组长模式重构为班组总览：全班账目总览、工人卡片、批量记工、工人管理\n\nv1.0.15（2026-12-31）\n【优化】底栏拖动透镜改为椭圆形\n【新增】自动备份：数据自动备份到下载文件夹，防丢失可恢复\n【更名】app 更名为『项目记工』\n\nv1.0.14（2026-12-31）\n【优化】底栏静止与点按切换均为透明毛玻璃效果\n\nv1.0.13（2026-12-31）\n【优化】底栏拖动透镜尺寸调小\n\nv1.0.12（2026-12-31）\n【优化】底栏拖动动画重做为视频同款大透镜放大镜效果：弹性跟随、液态拉伸、松手回弹落位\n\nv1.0.11（2026-12-31）\n【新增】我的页主题设置：8 种主题颜色可选，全 app 即时生效并保存\n\nv1.0.10（2026-12-31）\n【优化】生成 PDF 时备注栏不再显示借支\n\nv1.0.9（2026-12-31）\n【优化】日历休息日『休』字改红色，日期下显示加班时长（隐藏金额时加班时长仍显示）\n【新增】日历借支日标记绿点\n\nv1.0.8（2026-12-31）\n【修复】底栏动画：透镜气泡松手立即消失不残留，页面切换不再重影，拖动时只有一个高亮，气泡尺寸贴合底栏\n\nv1.0.7（2026-12-31）\n【新增】记工页上班/加班快捷选项：1个工、选工天、选小时、上下午、休息（8种休息类型）；PDF 休息日显示『休』不标原因\n\nv1.0.6（2026-12-31）\n【优化】PDF 文件名去掉显示/隐藏后缀，只保留项目与月份\n\nv1.0.5（2026-12-31）\n【优化】PDF 样式精简：去掉标题、姓名与金额汇总等内容；分享生成时可选择显示工资或隐藏工资（隐藏版不含任何金额）\n\nv1.0.4（2026-12-31）\n【新增】分享自动生成 PDF 工资表：日历/统计点分享生成含每日日期、上班个工、加班小时、当日工资与汇总合计的 PDF，可直接发送或保存\n【优化】底栏拖动动画：按住横向拖动出现玻璃透镜气泡跟随放大图标，松手切换页面\n\nv1.0.3（2026-12-31）\n【优化】界面升级 iOS 风格悬浮玻璃底栏：毛玻璃胶囊+图标+选中高亮滑动，中间加号独立圆形按钮，卡片与弹窗圆角阴影优化\n\nv1.0.2（2026-12-31）\n【新增】日历可选择查看其他项目：点项目名切换全部/单个项目，本月工钱、个工加班、日期标记只算该项目，新增记工默认带入该项目\n【优化】项目卡片点名称/箭头打开该项目记工表格（日期/类型/明细/金额，可筛选可编辑），项目设置改从卡片左下设置按钮进入\n\nv1.0.1（2026-12-31）\n【新增】返回键：按返回先退上一层/关弹窗（记工、借支、项目设置、流水逐层返回，底部页面退回上一个），日历首页连按两次才退出，不再一按直接退出 app\n\nv1.0.0（2026-12-31）\n【新增】项目记工首版：日历记工（农历、点日期记工）、项目管理（最多50个、点工/包工工资标准、工人/班组长切换）\n【新增】记工（点工/包工/工量，自动算钱）、记借支/结算（分类、备注、照片留证、日期多选）\n【新增】统计（本月工钱、未结算、总计/按项目、详细流水、金额隐藏、分享汇总）\n【新增】应用内更新：我的页粘贴更新源后自动检查，弹窗看更新日志，一键下载覆盖安装保留数据；数据可导出/导入备份";
+function clItemsHtml(items) {
+  return items.map(function (it) {
+    return '<div class="cl-item"><span class="cl-badge ' + it.cls + '">' + esc(it.tag) + '</span>'
+      + '<div class="cl-text">' + esc(it.text) + '</div></div>';
+  }).join('');
+}
+function showChangelogSheet() {
+  var cur = currentAppVersion();
+  var groups = currentChangelogGroups(CHANGELOG_HISTORY, cur);
+  openSheet('<div class="upd-grab"></div><div class="upd-wrap">'
+    + '<div class="cl-headrow"><div><div class="upd-title">更新日志</div>'
+    + '<div class="upd-sub">当前版本 <b style="color:var(--primary)">v' + esc(cur) + '</b></div></div>'
+    + '<button class="cl-x" data-act="close-sheet">×</button></div>'
+    + '<div class="cl-scroll">' + groups.map(function (g) {
+        var isCur = g.version === cur;
+        return '<div class="cl-card' + (isCur ? ' cur' : '') + '"><div class="cl-ver"><b>v' + esc(g.version) + '</b>'
+          + (isCur ? '<span class="cl-cur">当前版本</span>' : '')
+          + '<span class="cl-date">' + esc(g.date) + '</span></div>' + clItemsHtml(g.items) + '</div>';
+      }).join('') + '</div>'
+    + '<button class="btn-primary cl-close" data-act="close-sheet">知道了</button></div>');
+}
+/* ===== 安卓更新下载抽屉（方案二：底部毛玻璃） ===== */
+var updDl = null; /* {version,size,state,done,total,speed,bg} */
+function updBadge() {
+  var b = $('#upd-badge'); if (!b) return;
+  if (updDl && updDl.bg && updDl.state !== 'error') {
+    var pct = updDl.total > 0 ? Math.min(100, Math.round(updDl.done * 100 / updDl.total)) : 0;
+    b.textContent = (updDl.state === 'ready' ? '新版已下载 · 点此安装' : '下载中 ' + pct + '% · 点此查看');
+    b.classList.add('show');
+  } else b.classList.remove('show');
+}
+function updStageHtml(state) {
+  var stages = [['downloading', '下载中'], ['verifying', '校验中'], ['ready', '准备安装']];
+  var order = { downloading: 0, verifying: 1, ready: 2 };
+  var cur = order[state] != null ? order[state] : 0;
+  return stages.map(function (s, i) {
+    var cls = i < cur ? 'done' : (i === cur ? 'on' : '');
+    var dot = i < cur ? '✓ ' : (i === cur ? '● ' : '○ ');
+    return '<span class="' + cls + '">' + dot + s[1] + '</span>';
+  }).join('');
+}
+function showUpdateDownloadSheet() {
+  if (!updDl) return;
+  var ready = updDl.state === 'ready', err = updDl.state === 'error';
+  openSheet('<div class="upd-grab"></div><div class="upd-wrap">'
+    + '<div class="upd-top"><div class="upd-icon">记</div><div>'
+    + '<div class="upd-title">更新到 v' + esc(updDl.version) + '</div>'
+    + '<div class="upd-sub">当前 v' + esc(currentAppVersion()) + (updDl.size ? ' · 安装包 ' + fmtBytes(updDl.size) : '') + '</div>'
+    + '</div></div>'
+    + '<div class="upd-pct"><span id="upd-pct">0</span><small>%</small></div>'
+    + '<div class="upd-line" id="upd-line"></div>'
+    + '<div class="upd-bar"><i id="upd-fill"></i></div>'
+    + '<div class="upd-stages" id="upd-stages"></div>'
+    + '<div class="upd-btns">'
+    + (ready
+      ? '<button class="btn-plain" data-act="update-bg">稍后安装</button>'
+        + '<button class="btn-primary" data-act="update-install">立即安装</button>'
+      : err
+      ? '<button class="btn-plain" data-act="close-sheet">关闭</button>'
+        + '<button class="btn-primary" data-act="update-now">重新下载</button>'
+      : '<button class="btn-plain" data-act="update-cancel">取消</button>'
+        + '<button class="btn-primary" data-act="update-bg">后台下载</button>')
+    + '</div></div>');
+  updRender();
+}
+function updRender() {
+  if (!updDl) return;
+  var pct = updDl.state === 'ready' ? 100
+    : (updDl.total > 0 ? Math.min(100, Math.round(updDl.done * 100 / updDl.total)) : 0);
+  var el;
+  if ((el = $('#upd-pct'))) el.textContent = pct;
+  if ((el = $('#upd-fill'))) el.style.width = pct + '%';
+  if ((el = $('#upd-stages'))) el.innerHTML = updStageHtml(updDl.state);
+  if ((el = $('#upd-line'))) {
+    if (updDl.state === 'ready') el.innerHTML = '<b>下载完成</b> · 校验通过，点立即安装覆盖更新，记工数据保留';
+    else if (updDl.state === 'verifying') el.innerHTML = '<b>正在校验</b> · ' + fmtBytes(updDl.done) + (updDl.total ? ' / ' + fmtBytes(updDl.total) : '');
+    else if (updDl.state === 'error') el.innerHTML = '<b>下载失败</b> · ' + esc(updDl.msg || '请确认网络后重试');
+    else el.innerHTML = '<b>正在下载</b> · ' + fmtBytes(updDl.done) + (updDl.total ? ' / ' + fmtBytes(updDl.total) : '')
+      + (updDl.speed ? ' · ' + fmtBytes(updDl.speed) + '/s' : '');
+  }
+  updBadge();
+}
+function startUpdateDownload(info) {
+  updDl = { version: info.version, size: info.size || 0, state: 'downloading',
+            done: 0, total: info.size || 0, speed: 0, bg: false, msg: '' };
+  pendingUpdate = info;
+  showUpdateDownloadSheet();
+  AndroidBridge.downloadUpdate(info.downloadUrl);
+}
+window.__updateProgress = function (state, done, total, speed, msg) {
+  if (!updDl) return;
+  updDl.state = state; updDl.done = Number(done) || 0;
+  if (Number(total) > 0) updDl.total = Number(total);
+  updDl.speed = Number(speed) || 0; updDl.msg = msg || '';
+  if (state === 'cancelled') { updDl = null; closeSheet(); updBadge(); return; }
+  if ((state === 'ready' || state === 'error') && updDl.bg) {
+    updDl.bg = false; showUpdateDownloadSheet(); return;
+  }
+  if ($('#sheet').classList.contains('show') && $('#upd-pct')) {
+    if (state === 'ready' || state === 'error') showUpdateDownloadSheet();
+    else updRender();
+  } else updBadge();
+};
+function checkGithubUpdate(manual) {
+  if (updateCheckingJs) return;
+  updateCheckingJs = true;
+  if (manual) toast('正在检查更新…');
+  var done = function () { updateCheckingJs = false; };
+  fetch('https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest', {
+    headers: { 'Accept': 'application/vnd.github+json' }
+  }).then(function (r) {
+    if (!r.ok) throw new Error('http ' + r.status);
+    return r.json();
+  }).then(function (release) {
+    done();
+    var info = parseGithubRelease(release, updatePlatform());
+    if (!info) { if (manual) toast('已是最新版本 v' + currentAppVersion()); return; }
+    var snooze = null;
+    try { snooze = JSON.parse(localStorage.getItem(LS_SNOOZE_KEY)); } catch (e) {}
+    if (manual) {
+      if (compareVersion(info.version, currentAppVersion()) > 0) showUpdateSheet(info);
+      else toast('已是最新版本 v' + currentAppVersion());
+    } else if (shouldPromptUpdate(currentAppVersion(), info, snooze, todayStr())) {
+      if (!$('#sheet').classList.contains('show')) showUpdateSheet(info);
+    }
+  }).catch(function () {
+    done();
+    if (manual) toast('检查更新失败，请确认网络后重试');
+  });
+}
+window.__checkGithubUpdate = checkGithubUpdate;
+
+applyAppearance();
+/* 启动动画显示1.5秒：数据与日历在启动页下同时加载渲染，1.5秒到淡出
+   直接进已加载好的日历，不额外等待；不挡点击，关闭开关时启动页
+   已在 index.html 内联脚本按本地设置直接移除。减弱动态效果时立即消失。 */
+(function hideSplash() {
+  var sp = document.getElementById('splash');
+  if (!sp) { window.__splashDone = true; return; }
+  var reduced = false;
+  try { reduced = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
+  var elapsed = (window.performance && performance.now) ? performance.now() : 0;
+  var wait = reduced ? 60 : Math.max(0, 1500 - elapsed);
+  setTimeout(function () {
+    sp.classList.add('hide');
+    /* 启动结束恢复深浅模式状态栏配色（与淡出同步，不跳变） */
+    if (window.AndroidBridge && AndroidBridge.setSplashBars) {
+      try { AndroidBridge.setSplashBars(false); } catch (e) {}
+    }
+    window.__splashFadeAt = (window.performance && performance.now) ? performance.now() : 0;
+    setTimeout(function () {
+      if (sp.parentNode) sp.parentNode.removeChild(sp);
+      window.__splashDone = true;
+    }, reduced ? 0 : 340);
+  }, wait);
+})();
+initTabbarDrag();
+render();
+if (needNoticeGate) showNoticeGate(); /* 全新安装：同意前不落盘、不自动备份、不查更新 */
+if (loadRecoveredFromBak) {
+  toast('主数据损坏，已从本地备份恢复');
+  save(); /* 把恢复的数据写回双键 */
+}
+if (dataLostSuspect) {
+  confirmSheet('数据可能丢失', '本地记工数据为空或损坏。下载文件夹里可能有「' + AUTO_BACKUP_NAME
+    + '」自动备份，点「去恢复」可找回；在恢复前不会覆盖那份备份。', '去恢复', function () {
+    closeSheet(); restoreFromAutoBackup();
+  });
+} else if (!needNoticeGate) {
+  scheduleAutoBackup(); /* 打开 app 后先把当前数据备份一份到下载文件夹 */
+}
+setTimeout(function () { if (!dataLostSuspect && !needNoticeGate) checkGithubUpdate(false); }, 1600);
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden && autoBackupTimer) { clearTimeout(autoBackupTimer); doAutoBackup(false); }
+});
+})();

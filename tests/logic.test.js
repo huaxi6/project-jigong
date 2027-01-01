@@ -437,7 +437,7 @@ eq(L.parseGithubRelease({ tag_name: 'nightly' }, 'android'), null, '非版本tag
 
 /* v1.0.23 全新安装预置项目名 + 老数据不改名 */
 eq(L.DEFAULT_PROJECT_NAME, '未命名', '全新安装预置项目名为未命名');
-eq(L.APP_VERSION, '1.0.37', '版本号1.0.37');
+eq(L.APP_VERSION, '1.0.46', '版本号1.0.46');
 const oldState = { role: 'leader', projects: [
     { id: 'a', name: '银川1', type: 'team', workers: ['张师傅'] },
     { id: 'b', name: '银川1', type: 'personal', workers: [] }],
@@ -492,7 +492,7 @@ eq(L.clearCustomBackupForIos(bkIosOld, true), false, 'iOS无自定义位置时�
 const bkAndroidKeep = { backupDirPath: '/storage/emulated/0/Tencent/记工', backupFileUri: 'content://doc/1' };
 eq(L.clearCustomBackupForIos(bkAndroidKeep, false), false, '安卓不清自定义位置');
 eq(bkAndroidKeep.backupDirPath, '/storage/emulated/0/Tencent/记工', '安卓任意位置保留');
-eq(L.APP_VERSION, '1.0.37', '版本号1.0.37');
+eq(L.APP_VERSION, '1.0.46', '版本号1.0.46');
 eq(L.fmtBytes(153213), '150 KB', '下载大小格式化KB');
 eq(L.fmtBytes(1048576), '1 MB', '下载大小格式化MB');
 eq(L.parseGithubRelease({ tag_name: 'v1.0.26', assets: [{ name: 'a.apk', browser_download_url: 'https://x/a', size: 153213 }] }, 'android').size, 153213, '更新资产带大小');
@@ -547,3 +547,44 @@ eq(L.monthsFilenamePart(['2026-12']), '2026年12月', '单月文件名');
 eq(L.monthsFilenamePart(['2026-11', '2026-12', '2027-1']), '2026年11月 -- 2027年1月', '连续多月文件名双小横杠范围');
 eq(L.monthsFilenamePart(['2026-10', '2026-12']), '2026年10月、2026年12月', '不连续月份文件名逐个列');
 console.log(`v1.0.32 月份逻辑断言通过，累计 ${n} 条`);
+
+/* v1.0.39 用户须知首次同意判定 */
+eq(L.shouldShowNotice(false, false), true, '全新安装未同意弹须知');
+eq(L.shouldShowNotice(false, true), false, '已同意不弹');
+eq(L.shouldShowNotice(true, false), false, '已有数据老用户不弹');
+eq(L.shouldShowNotice(true, true), false, '老用户已同意不弹');
+console.log(`v1.0.39 须知判定断言通过，累计 ${n} 条`);
+
+/* v1.0.42 记工公式加班×总金额 */
+const fDian = L.defaultStd('dian'); /* 500元/工, 加班6小时折1工 */
+eq(L.workFormulaText(fDian, L.workCalc(fDian, { choice: 'one', otChoice: 'hours', otHours: 2 }), 'hours'),
+  '1 个工 × 500 元，加班 2 小时 × 166.67 元', '点工加班2小时公式带加班总金额');
+eq(L.workCalc(fDian, { choice: 'one', otChoice: 'hours', otHours: 2 }).amount, 666.67, '点工1工+加班2小时=666.67');
+eq(L.workFormulaText(fDian, L.workCalc(fDian, { choice: 'one', otChoice: 'hours', otHours: 3 }), 'hours'),
+  '1 个工 × 500 元，加班 3 小时 × 250 元', '点工加班3小时公式带加班总金额');
+eq(L.workFormulaText(fDian, L.workCalc(fDian, { choice: 'gong', gong: 1.5, otChoice: 'gong', otGong: 0.5 }), 'gong'),
+  '1.5 个工 × 500 元，加班 0.5 个工 × 250 元', '加班选工天公式带加班总金额');
+const fBao = L.defaultStd('bao'); /* 260元/工, 加班6小时折1工 */
+eq(L.workFormulaText(fBao, L.workCalc(fBao, { choice: 'hours', hours: 8, otChoice: 'hours', otHours: 3 }), 'hours'),
+  '1 个工 × 260 元，加班 3 小时 × 130 元', '包工加班公式带加班总金额');
+const fHour = Object.assign({}, fDian, { otMode: 'hour', otHourPrice: 100 });
+eq(L.workFormulaText(fHour, L.workCalc(fHour, { choice: 'one', otChoice: 'hours', otHours: 2 }), 'hours'),
+  '1 个工 × 500 元，加班 2 小时 × 200 元', '按小时计价公式带加班总金额');
+eq(L.workFormulaText(fDian, L.workCalc(fDian, { choice: 'one', otChoice: 'none' }), 'none'),
+  '1 个工 × 500 元', '无加班公式不变');
+console.log(`v1.0.42 公式断言通过，累计 ${n} 条`);
+
+/* v1.0.43 更新日志只显示当前版本 */
+const clHist = 'v1.0.43（2027-01-01）\n【优化】只显示当前\n\nv1.0.42（2027-01-01）\n【优化】旧版\n\nv1.0.0（2026-12-31）\n【新增】首版';
+eq(L.currentChangelogGroups(clHist, '1.0.43').length, 1, '日志只留当前版一组');
+eq(L.currentChangelogGroups(clHist, '1.0.43')[0].version, '1.0.43', '日志当前版为1.0.43');
+eq(L.currentChangelogGroups(clHist, '1.0.42')[0].version, '1.0.42', '日志按当前版本号过滤');
+eq(L.currentChangelogGroups(clHist, '9.9.9').length, 1, '日志找不到当前版也只留一组不带旧版');
+console.log(`v1.0.43 日志断言通过，累计 ${n} 条`);
+
+/* v1.0.43 未来日期拦截判定 */
+eq(L.isFutureDate('2027-01-02', '2027-01-01'), true, '明天是未来日期');
+eq(L.isFutureDate('2027-01-01', '2027-01-01'), false, '今天不拦');
+eq(L.isFutureDate('2026-12-31', '2027-01-01'), false, '过去不拦');
+eq(L.isFutureDate('2027-02-01', '2027-01-31'), true, '跨月未来拦');
+console.log(`v1.0.43 未来日期断言通过，累计 ${n} 条`);

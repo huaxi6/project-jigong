@@ -1,3 +1,324 @@
+12;
+function pdfColumns(showProject, showWage) {
+  var cols = [{ key: 'date', label: '日期', w: showWage ? 252 : 302 }];
+  if (showProject) cols.push({ key: 'project', label: '项目', w: showWage ? 168 : 190 });
+  cols.push({ key: 'gong', label: '上班(个工)', w: showWage ? 150 : 190, align: 'center' });
+  cols.push({ key: 'ot', label: '加班(小时)', w: showWage ? 160 : 190, align: 'center' });
+  if (showWage) cols.push({ key: 'wage', label: '当日工资(元)', w: 190, align: 'right' });
+  var used = cols.reduce(function (a, c) { return a + c.w; }, 0);
+  cols.push({ key: 'note', label: '备注 / 其他', w: PDF_W - PDF_M * 2 - used });
+  var x = PDF_M;
+  cols.forEach(function (c) { c.x = x; x += c.w; });
+  return cols;
+}
+function wrapText(ctx, text, maxW) {
+  var lines = [], line = '';
+  String(text || '').split('').forEach(function (ch) {
+    if (ch === '\n') { lines.push(line); line = ''; return; }
+    if (line && ctx.measureText(line + ch).width > maxW) { lines.push(line); line = ch; }
+    else line += ch;
+  });
+  if (line || !lines.length) lines.push(line);
+  return lines;
+}
+var PDF_FONT = '"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif';
+/* 长文本自动缩字塞进一行（备注/项目名），缩到下限仍放不下才省略号，不撑高行 */
+function pdfFitText(ctx, text, maxW, base, min, bold) {
+  var size = base;
+  ctx.font = (bold ? 'bold ' : '') + size + 'px ' + PDF_FONT;
+  while (size > min && ctx.measureText(text).width > maxW) {
+    size -= 1;
+    ctx.font = (bold ? 'bold ' : '') + size + 'px ' + PDF_FONT;
+  }
+  if (ctx.measureText(text).width > maxW) {
+    var t = text;
+    while (t.length > 1 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+    text = t + '…';
+  }
+  return text;
+}
+function pdfCnNum(n) {
+  var cn = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'];
+  return cn[n] || String(n);
+}
+function drawReportPages(report) {
+  var th = currentTheme(); /* PDF 表头/汇总 tint 跟随主题色，休字红不变 */
+  var cols = pdfColumns(report.showProject, report.showWage !== false);
+  var sections = (report.sections && report.sections.length > 1) ? report.sections : null;
+  /* 分页：多月每节一页+末页总计；单月/<=31行一页；其余（统计任意范围）按行流分页 */
+  var pages = [];
+  if (sections) {
+    sections.forEach(function (sec, i) { pages.push({ kind: 'month', sec: sec, first: i === 0 }); });
+    pages.push({ kind: 'grand' });
+  } else if (report.rows.length <= 31) {
+    pages.push({ kind: 'month', sec: null, first: true });
+  } else {
+    var perFirst = 31, perNext = 36, idx = 0, first = true;
+    while (idx < report.rows.length) {
+      var n = first ? perFirst : perNext;
+      pages.push({ kind: 'flow', rows: report.rows.slice(idx, idx + n), first: first,
+        last: idx + n >= report.rows.length });
+      idx += n; first = false;
+    }
+    if (!pages.length) pages.push({ kind: 'month', sec: null, first: true });
+  }
+  var totalPages = pages.length;
+
+  return pages.map(function (pg, pi) {
+    var cv = document.createElement('canvas');
+    cv.width = PDF_W; cv.height = PDF_H;
+    var ctx = cv.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, PDF_W, PDF_H);
+    ctx.textBaseline = 'middle';
+    if (pg.first) { ctx.fillStyle = th.primary; ctx.fillRect(0, 0, PDF_W, 14); }
+    /* 副标题一行，太长自动缩字 */
+    ctx.fillStyle = '#666'; ctx.textAlign = 'left';
+    var sub = pdfFitText(ctx, report.subtitle, PDF_W - PDF_M * 2, 25, 18, false);
+    ctx.fillText(sub, PDF_M, 62);
+    var ty = 84;
+    if (pg.first) {
+      /* 汇总框：只留上班总个工 / 加班总小时 */
+      var boxY = ty + 10, cellW = (PDF_W - PDF_M * 2) / 2;
+      ctx.fillStyle = mixWhite(th.primary, 0.94);
+      roundRect(ctx, PDF_M, boxY, PDF_W - PDF_M * 2, PDF_SUM_H, 20); ctx.fill();
+      ctx.strokeStyle = mixWhite(th.primary, 0.78); ctx.lineWidth = 2;
+      roundRect(ctx, PDF_M, boxY, PDF_W - PDF_M * 2, PDF_SUM_H, 20); ctx.stroke();
+      report.summary.forEach(function (it, i) {
+        var cx = PDF_M + i * cellW + 32;
+        ctx.fillStyle = '#7a8aa0'; ctx.font = '24px ' + PDF_FONT; ctx.textAlign = 'left';
+        ctx.fillText(it[0], cx, boxY + 32);
+        ctx.fillStyle = '#1a1a1a'; ctx.font = 'bold 36px ' + PDF_FONT;
+        ctx.fillText(it[1], cx, boxY + 78);
+      });
+      ty = boxY + PDF_SUM_H;
+    }
+    function monthTitle(title) {
+      ty += 42;
+      ctx.fillStyle = th.primary; ctx.font = 'bold 36px ' + PDF_FONT; ctx.textAlign = 'left';
+      ctx.fillText(title, PDF_M, ty);
+      ty += 36;
+    }
+    function tableHead() {
+      ctx.fillStyle = th.primary;
+      roundRect(ctx, PDF_M, ty, PDF_W - PDF_M * 2, PDF_HEAD_H, 12); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 25px ' + PDF_FONT;
+      cols.forEach(function (c) {
+        ctx.textAlign = c.align === 'center' ? 'center' : c.align === 'right' ? 'right' : 'left';
+        var tx = c.align === 'center' ? c.x + c.w / 2 : c.align === 'right' ? c.x + c.w - 16 : c.x + 16;
+        ctx.fillText(c.label, tx, ty + PDF_HEAD_H / 2 + 1);
+      });
+      ty += PDF_HEAD_H;
+    }
+    function drawRow(r, ri) {
+      var h = PDF_ROW_H;
+      if (ri % 2 === 1) { ctx.fillStyle = '#f7f9fc'; ctx.fillRect(PDF_M, ty, PDF_W - PDF_M * 2, h); }
+      var midY = ty + h / 2 + 1;
+      cols.forEach(function (c) {
+        ctx.font = '25px ' + PDF_FONT;
+        if (c.key === 'date') {
+          ctx.textAlign = 'left';
+          ctx.fillStyle = (r.weekday === '周日') ? '#e5484d' : '#1a1a1a';
+          ctx.fillText(r.date, c.x + 16, midY);
+          var dw = ctx.measureText(r.date).width;
+          ctx.fillStyle = '#999'; ctx.font = '23px ' + PDF_FONT;
+          ctx.fillText(r.weekday, c.x + 26 + dw, midY);
+        } else if (c.key === 'project') {
+          ctx.textAlign = 'left'; ctx.fillStyle = '#333';
+          var pt = r.projects.length ? pdfFitText(ctx, r.projects.join('、'), c.w - 24, 24, 16, false) : '—';
+          ctx.fillText(pt, c.x + 14, midY);
+        } else if (c.key === 'gong' && r.rest && !r.hasWork) {
+          ctx.textAlign = 'center'; ctx.fillStyle = '#e53935';
+          ctx.font = 'bold 28px ' + PDF_FONT;
+          ctx.fillText('休', c.x + c.w / 2, midY);
+        } else if (c.key === 'ot') {
+          ctx.textAlign = 'center';
+          var otTxt = pdfOtText(r);
+          ctx.fillStyle = otTxt === '—' ? '#bbb' : '#1a1a1a';
+          ctx.fillText(otTxt, c.x + c.w / 2, midY);
+        } else if (c.key === 'gong') {
+          ctx.textAlign = 'center';
+          ctx.fillStyle = r.hasWork ? '#1a1a1a' : '#bbb';
+          ctx.fillText(r.hasWork ? fmtNum(r.gong) : '—', c.x + c.w / 2, midY);
+        } else if (c.key === 'wage') {
+          ctx.textAlign = 'right';
+          ctx.fillStyle = r.hasWage ? th.primary : '#bbb';
+          ctx.font = (r.hasWage ? 'bold ' : '') + '25px ' + PDF_FONT;
+          ctx.fillText(r.hasWage ? fmtMoney(r.wage) : '—', c.x + c.w - 16, midY);
+        } else if (c.key === 'note') {
+          ctx.textAlign = 'left'; ctx.fillStyle = '#555';
+          if (r.notes.length) {
+            var nt = pdfFitText(ctx, r.notes.join('；'), c.w - 24, 24, 15, false);
+            ctx.fillText(nt, c.x + 14, midY);
+          }
+        }
+      });
+      ctx.strokeStyle = '#e8edf3'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(PDF_M, ty + h); ctx.lineTo(PDF_W - PDF_M, ty + h); ctx.stroke();
+      ty += h;
+    }
+    function totalsRow(label, t) {
+      ctx.fillStyle = mixWhite(th.primary, 0.94);
+      ctx.fillRect(PDF_M, ty, PDF_W - PDF_M * 2, PDF_TOT_H);
+      ctx.strokeStyle = th.primary; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(PDF_M, ty); ctx.lineTo(PDF_W - PDF_M, ty); ctx.stroke();
+      var midY = ty + PDF_TOT_H / 2 + 1;
+      cols.forEach(function (c) {
+        ctx.fillStyle = '#1a1a1a'; ctx.font = 'bold 26px ' + PDF_FONT;
+        if (c.key === 'date') { ctx.textAlign = 'left'; ctx.fillText(label, c.x + 16, midY); }
+        else if (c.key === 'gong') { ctx.textAlign = 'center'; ctx.fillText(fmtNum(t.gong), c.x + c.w / 2, midY); }
+        else if (c.key === 'ot') { ctx.textAlign = 'center'; ctx.fillText(fmtNum(t.ot), c.x + c.w / 2, midY); }
+        else if (c.key === 'wage') {
+          ctx.textAlign = 'right'; ctx.fillStyle = th.primary;
+          ctx.fillText(fmtMoney(t.wage), c.x + c.w - 16, midY);
+        }
+      });
+      ty += PDF_TOT_H;
+    }
+
+    if (pg.kind === 'grand') {
+      monthTitle(pdfCnNum(sections.length) + '个月总计');
+      var showWage = report.showWage !== false;
+      var gcols = [{ key: 'month', label: '月份', w: showWage ? 340 : 440 },
+        { key: 'gong', label: '上班(个工)', w: showWage ? 240 : 340, align: 'center' },
+        { key: 'ot', label: '加班(小时)', w: showWage ? 240 : 340, align: 'center' }];
+      if (showWage) gcols.push({ key: 'wage', label: '工资(元)', w: 300, align: 'right' });
+      var gx = PDF_M;
+      gcols.forEach(function (c) { c.x = gx; gx += c.w; });
+      var savedCols = cols; cols = gcols;
+      tableHead();
+      var growH = Math.max(41, Math.min(72,
+        Math.floor((PDF_H - 110 - ty - PDF_TOT_H) / Math.max(1, sections.length))));
+      sections.forEach(function (sec, i) {
+        if (i % 2 === 1) { ctx.fillStyle = '#f7f9fc'; ctx.fillRect(PDF_M, ty, PDF_W - PDF_M * 2, growH); }
+        var midY = ty + growH / 2 + 1, st = sec.totals;
+        gcols.forEach(function (c) {
+          ctx.fillStyle = '#1a1a1a'; ctx.font = '28px ' + PDF_FONT;
+          if (c.key === 'month') { ctx.textAlign = 'left'; ctx.fillText(sec.title, c.x + 16, midY); }
+          else if (c.key === 'gong') { ctx.textAlign = 'center'; ctx.fillText(fmtNum(st.gong), c.x + c.w / 2, midY); }
+          else if (c.key === 'ot') { ctx.textAlign = 'center'; ctx.fillText(fmtNum(st.ot), c.x + c.w / 2, midY); }
+          else if (c.key === 'wage') {
+            ctx.textAlign = 'right'; ctx.fillStyle = th.primary;
+            ctx.fillText(fmtMoney(st.wage), c.x + c.w - 16, midY);
+          }
+        });
+        ctx.strokeStyle = '#e8edf3'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(PDF_M, ty + growH); ctx.lineTo(PDF_W - PDF_M, ty + growH); ctx.stroke();
+        ty += growH;
+      });
+      /* 总计行复用 totalsRow（date 列位置放「总计」） */
+      var tcols = [{ key: 'date', x: gcols[0].x, w: gcols[0].w },
+        { key: 'gong', x: gcols[1].x, w: gcols[1].w },
+        { key: 'ot', x: gcols[2].x, w: gcols[2].w }];
+      if (showWage) tcols.push({ key: 'wage', x: gcols[3].x, w: gcols[3].w });
+      cols = tcols;
+      totalsRow('总计', report.totals);
+      cols = savedCols;
+    } else {
+      var rows = pg.sec ? pg.sec.rows : (pg.rows || report.rows);
+      var title = pg.sec ? pg.sec.title : report.monthTitle;
+      if (title) monthTitle(title);
+      else ty += 24;
+      tableHead();
+      if (!rows.length && pg.first) {
+        ctx.fillStyle = '#999'; ctx.font = '28px ' + PDF_FONT; ctx.textAlign = 'center';
+        ctx.fillText('暂无记录', PDF_W / 2, ty + 64);
+        ty += 128;
+      }
+      rows.forEach(function (r, ri) { drawRow(r, ri); });
+      if (pg.sec) totalsRow(pg.sec.title + '小计', pg.sec.totals);
+      else if (pg.kind === 'month' || pg.last) totalsRow('合计', report.totals);
+    }
+    /* 页脚 */
+    ctx.fillStyle = '#aaa'; ctx.font = '24px ' + PDF_FONT; ctx.textAlign = 'center';
+    ctx.fillText('第 ' + (pi + 1) + ' / ' + totalPages + ' 页', PDF_W / 2, PDF_H - 40);
+    return cv;
+  });
+}
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function canvasJpegBytes(cv) {
+  var url = cv.toDataURL('image/jpeg', 0.88);
+  var b64 = url.slice(url.indexOf(',') + 1);
+  var bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { data: bytes, width: cv.width, height: cv.height };
+}
+function bytesToBase64(bytes) {
+  var s = '', CH = 0x8000;
+  for (var i = 0; i < bytes.length; i += CH)
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+  return btoa(s);
+}
+function generatePdfBytes(report) {
+  var pages = drawReportPages(report);
+  return buildPdfFromJpegs(pages.map(canvasJpegBytes));
+}
+function generatePdfReport(report) {
+  toast('正在生成 PDF…');
+  setTimeout(function () {
+    try {
+      var bytes = generatePdfBytes(report);
+      if (window.AndroidBridge && AndroidBridge.sharePdf) {
+        AndroidBridge.sharePdf(report.filename, bytesToBase64(bytes));
+      } else {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        a.download = report.filename; a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+        toast('PDF 已生成：' + report.filename);
+      }
+    } catch (e) {
+      toast('PDF 生成失败：' + (e && e.message ? e.message : e));
+    }
+  }, 40);
+}
+/* 分享 PDF 选月份页（v1.0.32）：点分享直接进此页，右上角分段切换
+   显示/隐藏工资，每次进入默认隐藏；快捷+月份网格多选跨年，
+   合并一份（含各月表与总计）或每月一份多文件分享 */
+var pdfShare = null, pdfShareGenerating = false;
+function openPdfShare(source, isRestore) {
+  if (!isRestore || !pdfShare) {
+    var now = new Date();
+    var defY = source === 'calendar' ? ui.calY : now.getFullYear();
+    var defM = source === 'calendar' ? ui.calM : now.getMonth() + 1;
+    pdfShare = {
+      source: source, showWage: false, /* 默认隐藏，每次进入重置 */
+      year: defY, selected: [monthKey(defY, defM)],
+      merge: true, quick: (defY === now.getFullYear() && defM === now.getMonth() + 1) ? 'month' : ''
+    };
+    pushScreen({ type: 'pdf-share', source: source });
+  }
+  renderPdfShare();
+}
+function pdfShareTotals(scope, keys) {
+  var t = { gong: 0, ot: 0, wage: 0 };
+  keys.forEach(function (k) {
+    var p = parseMonthKey(k), sec = monthSection(scope, p[0], p[1]);
+    t.gong = round2(t.gong + sec.totals.gong);
+    t.ot = round2(t.ot + sec.totals.ot);
+    t.wage = round2(t.wage + sec.totals.wage);
+  });
+  return t;
+}
+function renderPdfShare() {
+  var scope = pdfScopeFor(pdfShare.source);
+  var now = new Date(), curKey = monthKey(now.getFullYear(), now.getMonth() + 1);
+  var keys = sortMonthKeys(pdfShare.selected);
+  var t = pdfShareTotals(scope, keys);
+  var body = $('#overlay .ov-body');
+  var scroll = body ? body.scrollTop : 0;
+  function wageBtn(v, label, on) {
+    return '<button class="ps-wage-btn' + (on ? ' on' : '') + '" data-act="pdfshare-wage" data-v="' + v + '">' + label + '</button>';
+  }
+  var chips = [['month', '本月'], ['3', '近3月'], ['6', '近6月'], ['year', '全年']].map(function (c) {
+    return '<button class="ps-chip' + (pdfShare.quick === c[0] ? ' on' : '')
       + '" data-act="pdfshare-quick" data-v="' + c[0] + '">' + c[1] + '</button>';
   }).join('');
   var months = '';
@@ -441,310 +762,4 @@ function currentStats() {
 function viewStats() {
   var s = currentStats();
   var kindLab = ui.statsKind ? KIND_LABEL[ui.statsKind] : '记工类型';
-  var statsProj = ui.statsProjId ? projById(ui.statsProjId) : null;
-  var projLab = statsProj ? statsProj.name
-    : ui.statsProjType === 'personal' ? '个人记工' : ui.statsProjType === 'team' ? '班组记工' : '项目类型';
-  var head = '<div class="page-head">'
-    + '<div class="export-row"><button class="share-btn" data-act="share-stats" aria-label="导出 PDF"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></span>导出 PDF</button></div>'
-    + '<div class="stats-title-row">统计 <button class="eye-btn" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div></div>'
-    + '<div class="chips">'
-    +   '<button class="chip" data-act="stats-range">' + statsRangeLabel() + ' ▾</button>'
-    +   '<button class="chip" data-act="stats-kind">' + kindLab + ' ▾</button>'
-    +   '<button class="chip" data-act="stats-projtype">' + projLab + ' ▾</button>'
-    +   (state.role === 'leader'
-      ? '<button class="chip" data-act="stats-worker">' + (ui.statsWorker ? esc(ui.statsWorker) : '全部工人') + ' ▾</button>' : '')
-    + '</div>'
-    + '<div class="tabs dark">'
-    +   '<button data-act="stats-view" data-v="total" class="' + (ui.statsView === 'total' ? 'on' : '') + '">总计</button>'
-    +   '<button data-act="stats-view" data-v="project" class="' + (ui.statsView === 'project' ? 'on' : '') + '">按项目</button>'
-    + '</div>';
-  if (ui.statsView === 'project') {
-    var cardList = state.projects.filter(function (p) {
-      return (!statsProj || p.id === statsProj.id) && (!ui.statsProjType || p.type === ui.statsProjType);
-    });
-    var cards = cardList.map(function (p) {
-      var b = s.byProject[p.id] || { wage: 0, jie: 0, jiesuan: 0, gong: 0, ot: 0, liangCount: 0, unsettled: 0 };
-      return '<div class="card"><div style="font-size:18px;font-weight:700">' + esc(p.name)
-        + ' <span class="gray" style="font-size:13px;font-weight:400">' + (p.type === 'team' ? '班组记工' : '个人记工') + '</span></div>'
-        + '<div class="sum-box" style="margin-top:12px"><div><div class="lab">工钱 (元)</div><div class="val blue">' + money(b.wage) + '</div></div>'
-        + '<div><div class="lab">未结算 (元)</div><div class="val orange">' + money(b.unsettled) + '</div></div></div>'
-        + statRow('上班/加班', null, '上班' + fmtNum(b.gong) + '个工 ｜ 加班' + fmtNum(b.ot) + '小时', 'flow-project', p.id)
-        + statRow('借支', b.jie, '', 'flow-project', p.id, true)
-        + statRow('结算', b.jiesuan, '', 'flow-project', p.id, true)
-        + '</div>';
-    }).join('');
-    return head + '<div class="wrap">' + (cards || '<div class="empty">还没有项目</div>') + '</div>';
-  }
-  function row(kind, amount, desc, green) {
-    return '<button class="stat-row" data-act="flow-kind" data-kind="' + kind + '">'
-      + '<span class="nm">' + KIND_LABEL[kind] + '</span>'
-      + '<span class="rt"><span class="money ' + (green ? 'green' : 'blue') + '">¥' + money(amount) + '</span>'
-      + '<div class="desc">' + desc + '</div></span><span class="chev">›</span></button>';
-  }
-  return head + '<div class="wrap"><div class="card">'
-    + '<div style="font-size:19px;font-weight:700;margin-bottom:14px">'
-    +   (statsProj ? esc(statsProj.name) : '全部项目')
-    +   (state.role === 'leader' && ui.statsWorker ? ' · ' + esc(ui.statsWorker) : '') + '</div>'
-    + '<div class="sum-box"><div><div class="lab">' + (ui.statsPreset === 'month' ? '本月工钱' : '工钱') + ' (元)</div>'
-    +   '<div class="val blue">' + money(s.wage) + '</div></div>'
-    +   '<div><div class="lab">未结算 (元) <span class="gray" data-act="unsettled-info">ⓘ</span></div>'
-    +   '<div class="val orange">' + money(s.unsettled) + '</div></div></div>'
-    + row('dian', s.dian.amount, '上班' + fmtNum(s.dian.gong) + '个工 ｜ 加班' + fmtNum(s.dian.ot) + '小时')
-    + row('bao', s.bao.amount, '上班' + fmtNum(s.bao.gong) + '个工 ｜ 加班' + fmtNum(s.bao.ot) + '小时')
-    + row('liang', s.liang.amount, s.liang.count + '笔')
-    + row('jie', s.jie.amount, s.jie.count + '笔', true)
-    + row('jiesuan', s.jiesuan.amount, s.jiesuan.count + '笔', true)
-    + '<button class="flow-link" data-act="flow-all">查看详细流水</button>'
-    + '</div></div>';
-}
-function statRow(name, amount, desc, act, pid, green) {
-  return '<button class="stat-row" data-act="' + act + '" data-pid="' + pid + '">'
-    + '<span class="nm">' + name + '</span>'
-    + '<span class="rt">' + (amount === null ? '' : '<span class="money ' + (green ? 'green' : 'blue') + '">¥' + money(amount) + '</span>')
-    + (desc ? '<div class="desc">' + desc + '</div>' : '') + '</span><span class="chev">›</span></button>';
-}
-
-/* ---------- 项目页 ---------- */
-function sortedProjects(list) {
-  var arr = list.slice();
-  if (state.sort === 'name') arr.sort(function (a, b) { return a.name.localeCompare(b.name, 'zh'); });
-  else arr.sort(function (a, b) { return a.createdAt - b.createdAt; });
-  return arr;
-}
-function projectCardHtml(p) {
-  return '<div class="card">'
-    + '<button class="proj-head-btn" data-act="proj-table" data-pid="' + p.id + '">'
-    + '<span><span class="proj-name">' + esc(p.name) + '</span>'
-    + '<span class="proj-type" style="display:block">' + (p.type === 'team' ? '班组记工' + (p.workers.length ? ' · ' + p.workers.length + '名工人' : '') : '个人记工') + '</span></span>'
-    + '<span class="chev" style="font-size:22px">›</span></button>'
-    + '<div class="proj-actions">'
-    +   '<button class="set" data-act="proj-settings" data-pid="' + p.id + '">⚙ 设置</button>'
-    +   '<button class="btn-outline" data-act="proj-jie" data-pid="' + p.id + '">借支/结算</button>'
-    +   '<button class="btn-primary" data-act="proj-record" data-pid="' + p.id + '">去记工</button>'
-    + '</div></div>';
-}
-function viewProjects() {
-  var leader = state.role === 'leader';
-  if (leader) return viewTeamOverview(); /* 班组长模式：项目页重构为班组总览（方案一） */
-  var list = ui.projTab === 'team'
-    ? state.projects.filter(function (p) { return p.type === 'team'; })
-    : state.projects;
-  var cards = sortedProjects(list).map(projectCardHtml).join('');
-  return '<div class="topbar">'
-    + '<div class="side" style="min-width:118px"><button class="role-switch" data-act="toggle-role">'
-    +   '<span class="swap">⇄</span><span><span class="r1">' + (leader ? '我是班组长' : '我是工人') + '</span><br>'
-    +   '<span class="r2">' + (leader ? '点击切换为工人' : '点击切换为班组长') + '</span></span></button></div>'
-    + '<div class="title">项目管理</div>'
-    + '<div class="side right"><button class="link-btn" data-act="new-project">新建项目</button></div></div>'
-    + '<div class="tabs">'
-    +   '<button data-act="proj-tab" data-v="mine" class="' + (ui.projTab === 'mine' ? 'on' : '') + '">我创建的</button>'
-    +   '<button data-act="proj-tab" data-v="team" class="' + (ui.projTab === 'team' ? 'on' : '') + '">参与的班组</button>'
-    + '</div>'
-    + '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px 2px">'
-    +   '<span style="font-size:15.5px">最多可创建' + MAX_PROJECTS + '个项目（已建' + state.projects.length + '个）</span>'
-    +   '<button class="link-btn" data-act="sort-menu">排序</button></div>'
-    + '<div class="wrap">' + (cards || '<div class="empty">' + (ui.projTab === 'team'
-        ? '还没有班组项目<br>点右上「新建项目」，类型选「班组记工」即可添加工人名单'
-        : '还没有项目，点右上「新建项目」') + '</div>') + '</div>';
-}
-
-/* ---------- 班组总览（v1.0.16 方案一，班组长模式项目页） ---------- */
-var AVA_COLORS = ['#118bff', '#0b9448', '#f57c00', '#7c4dff', '#ec407a', '#07879b', '#e5484d', '#5b7c99'];
-/* 工人搜索：按姓名/工种备注模糊匹配（总览/批量记工/批量PDF 共用） */
-var teamSearchQ = '';
-function workerMatch(name, q) {
-  q = String(q || '').trim().toLowerCase();
-  if (!q) return true;
-  return name.toLowerCase().indexOf(q) >= 0
-    || workerNote(name).toLowerCase().indexOf(q) >= 0;
-}
-function filteredWorkerNames(q) {
-  return rosterNames().filter(function (n) { return workerMatch(n, q); });
-}
-function searchBoxHtml(id, q) {
-  return '<div class="search-box"><span class="search-ic">🔍</span>'
-    + '<input id="' + id + '" type="search" placeholder="搜索工人姓名" value="' + esc(q || '')
-    + '" autocomplete="off"></div>';
-}
-function todayBadge(today) {
-  if (today === 'work') return '<span class="today-badge work">今日上班</span>';
-  if (today === 'rest') return '<span class="today-badge rest">今日休息</span>';
-  return '<span class="today-badge none">今日未记</span>';
-}
-function teamWorkerCardsHtml(ov, q) {
-  var list = ov.workers.map(function (w, i) { return { w: w, i: i }; })
-    .filter(function (x) { return workerMatch(x.w.name, q); });
-  if (!list.length) return ov.workers.length
-    ? '<div class="card empty" style="padding:26px 20px">没找到这个工人</div>' : '';
-  return list.map(function (x) { var w = x.w, i = x.i;
-
-    var note = workerNote(w.name);
-    var projCount = workerProjects(w.name).length;
-    var sub = '本月 ' + fmtNum(w.monthGong) + ' 个工 · 加班 ' + fmtNum(w.monthOt) + ' 小时'
-      + (projCount > 1 ? ' · ' + projCount + '个项目' : '')
-      + (note ? ' · ' + note : '');
-    return '<div class="worker-card" data-act="team-worker-detail" data-name="' + esc(w.name) + '">'
-      + '<div class="worker-ava" style="background:' + AVA_COLORS[i % AVA_COLORS.length] + '">'
-      +   esc(w.name.slice(0, 1)) + '</div>'
-      + '<div class="worker-mid"><div class="worker-name-row"><span class="worker-name">' + esc(w.name) + '</span>'
-      +   todayBadge(w.today) + '</div>'
-      +   '<div class="worker-sub">' + esc(sub) + '</div></div>'
-      + '<div class="worker-unsettled"><div class="v">¥' + money(w.unsettled) + '</div>'
-      +   '<div class="k">未结算</div></div>'
-      + '<button class="worker-record-btn" data-act="team-worker-record" data-name="' + esc(w.name) + '">记工</button>'
-      + '</div>';
-    }).join('');
-}
-function viewTeamOverview() {
-  var now = new Date();
-  var range = monthRange(now.getFullYear(), now.getMonth() + 1);
-  var names = rosterNames();
-  var ov = teamOverview(state.records, names, range, todayStr());
-  var t = ov.totals;
-  var cards = teamWorkerCardsHtml(ov, teamSearchQ);
-  var projCards = sortedProjects(state.projects).map(projectCardHtml).join('');
-  return '<div class="topbar">'
-    + '<div class="side" style="min-width:118px"><button class="role-switch" data-act="toggle-role">'
-    +   '<span class="swap">⇄</span><span><span class="r1">我是班组长</span><br>'
-    +   '<span class="r2">点击切换为工人</span></span></button></div>'
-    + '<div class="title">班组管理</div>'
-    + '<div class="side right"><button class="link-btn" data-act="new-project">新建项目</button></div></div>'
-    + '<div class="wrap">'
-    + '<div class="team-card"><div class="lab">' + (now.getMonth() + 1) + '月班组总工钱 '
-    +   '<button class="eye-btn" style="color:#fff" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div>'
-    +   '<div class="amt">¥' + money(t.monthWage) + '</div>'
-    +   '<div class="team-stats">'
-    +     '<div><div class="v">' + fmtNum(t.monthGong) + ' 个工</div><div class="k">总上班</div></div>'
-    +     '<div><div class="v">' + fmtNum(t.monthOt) + ' 小时</div><div class="k">总加班</div></div>'
-    +     '<div><div class="v">¥' + money(t.unsettled) + '</div><div class="k">未结算</div></div>'
-    +     '<div><div class="v">' + t.count + ' 人</div><div class="k">班组工人</div></div>'
-    +   '</div></div>'
-    + '<div class="team-sec-head"><span class="t">我的工人</span>'
-    +   '<button class="link-btn" data-act="team-worker-add">＋ 添加工人</button></div>'
-    + (names.length ? searchBoxHtml('team-search', teamSearchQ) : '')
-    + '<div id="team-worker-list">'
-    + (cards || '<div class="card empty" style="padding:34px 20px">还没有工人<br>'
-        + '点右上「添加工人」，把班组的人加进来<br>之后就能批量记工、看每人未结算</div>')
-    + '</div>'
-    + '<div class="batch-row">'
-    +   '<button class="btn-primary batch-btn" data-act="batch-open"'
-    +     (names.length ? '' : ' disabled') + '>批量记工</button>'
-    +   '<button class="btn-outline batch-btn batch-pdf-btn" data-act="batch-pdf-open"'
-    +     (names.length ? '' : ' disabled') + '>批量生成 PDF</button>'
-    + '</div>'
-    + (names.length ? '' : '<div class="gray" style="text-align:center;font-size:13.5px;margin:-8px 0 14px">先添加工人，才能批量记工 / 批量生成 PDF</div>')
-    + '<div class="team-sec-head"><span class="t">班组项目</span>'
-    +   '<button class="link-btn" data-act="new-project">＋ 新建项目</button></div>'
-    + (projCards || '<div class="empty">还没有项目，点「新建项目」</div>')
-    + '</div>';
-}
-/* 工人日历页（v1.0.17，v1.0.19 去掉右上角分享）：班组总览点工人卡「记工」打开，二级页。
-   顶部只留月份切换，其下显示「项目名 · 员工姓名」+班组徽标，单人 PDF 走批量生成勾选一人，
-   多项目可切换；蓝卡与日历标记只算该工人该项目，规则与主日历一致。 */
-function openWorkerCalendar(name, projectId, isRestore, y, m) {
-  var now = new Date();
-  var pid = (projectId && projById(projectId)) ? projectId : workerDefaultProjectId(name);
-  if (!pid) { toast('先新建一个项目'); return; }
-  workerCal = { name: name, projectId: pid,
-    y: y || now.getFullYear(), m: m || (now.getMonth() + 1) };
-  if (isRestore) currentScreen = { type: 'worker-cal', name: name, projectId: pid, y: workerCal.y, m: workerCal.m };
-  else pushScreen({ type: 'worker-cal', name: name, projectId: pid, y: workerCal.y, m: workerCal.m });
-  renderWorkerCalendar();
-}
-function renderWorkerCalendar() {
-  var wc = workerCal, proj = projById(wc.projectId);
-  if (!proj) { popOverlay(); return; }
-  var y = wc.y, m = wc.m, today = new Date(), range = monthRange(y, m);
-  var sum = summarize(state.records, state.projects,
-    { range: range, projectId: wc.projectId, worker: wc.name });
-  var gong = round2(sum.dian.gong + sum.bao.gong), ot = round2(sum.dian.ot + sum.bao.ot);
-  var marks = calDayMarks(state.records, range, wc.projectId, wc.name);
-  var lead = (new Date(y, m - 1, 1).getDay() + 6) % 7;
-  var days = new Date(y, m, 0).getDate(), cells = '';
-  for (var i = 0; i < lead; i++) cells += '<div></div>';
-  for (var d = 1; d <= days; d++) {
-    var dt = new Date(y, m - 1, d), ds = dateStr(dt), isToday = ds === todayStr();
-    var mk = marks[ds] || { amt: 0, rest: false, ot: 0, jie: false };
-    var line1 = mk.amt ? '<span class="mark">¥' + money(mk.amt) + '</span>'
-      : mk.rest ? '<span class="mark rest">休</span>' : '<span class="mark"></span>';
-    var line2;
-    if (mk.ot > 0 && mk.amt && mk.rest)
-      line2 = '<span class="mark ot combo"><span class="rest-word">休</span>' + otLabel(mk.ot) + '</span>';
-    else if (mk.ot > 0)
-      line2 = '<span class="mark ot' + (String(mk.ot).indexOf('.') >= 0 ? ' small' : '') + '">' + otLabel(mk.ot) + '</span>';
-    else if (mk.amt && mk.rest) line2 = '<span class="mark rest">休</span>';
-    else line2 = '<span class="mark ot"></span>';
-    cells += '<button class="cal-day' + (isToday ? ' today' : '') + '" data-act="wcal-day" data-date="' + ds + '">'
-      + (mk.jie ? '<span class="jie-dot" title="借支"></span>' : '')
-      + '<span class="d">' + (isToday ? '今' : d) + '</span>'
-      + '<span class="lunar">' + lunarText(dt) + '</span>'
-      + line1 + line2 + '</button>';
-  }
-  var isCurMonth = (y === today.getFullYear() && m === today.getMonth() + 1);
-  var multi = workerProjects(wc.name).length > 1;
-  $('#overlay').innerHTML =
-    '<div class="ov-head"><div class="wcal-top">'
-    + '<button class="back-btn" data-act="close-overlay" aria-label="返回">‹</button>'
-    + '<div class="cal-head" style="flex:1">'
-    +   '<button class="nav-m" data-act="wcal-prev">上个月</button>'
-    +   '<button class="ym" data-act="wcal-ym">' + y + '年' + m + '月<span class="caret">⌄</span></button>'
-    +   '<button class="nav-m" data-act="wcal-next"' + (isCurMonth ? ' disabled' : '') + '>下个月</button>'
-    + '</div>'
-    + '<div style="min-width:34px"></div>'
-    + '</div>'
-    + '<div class="wcal-who"><button class="wcal-who-btn" data-act="wcal-proj">'
-    +   '<span class="wcal-proj-name">' + esc(proj.name) + '</span>'
-    +   '<span class="wcal-dot">·</span><span class="wcal-worker-name">' + esc(wc.name) + '</span>'
-    +   '<span class="wcal-badge">班组</span>'
-    +   (multi ? '<span class="wcal-switch">切换项目 ▾</span>' : '')
-    + '</button></div></div>'
-    + '<div class="ov-body">'
-    + '<div class="blue-wrap"><div class="blue-card">'
-    +   '<div><div class="lab">本月工钱 (元) <button class="eye-btn" style="color:#fff" data-act="toggle-eye">'
-    +     (state.hideMoney ? '🙈' : '👁') + '</button></div>'
-    +   '<div class="amt">' + money(sum.wage) + '</div></div>'
-    +   '<div class="side">上班 <b>' + fmtNum(gong) + '</b> 个工<br>加班 <b>' + fmtNum(ot)
-    +     '</b> 小时<br>工量 <b>' + sum.liang.count + '</b> 笔</div>'
-    + '</div></div>'
-    + '<div class="cal-grid"><div class="cal-week"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div>'
-    + '<div class="cal-days">' + cells + '</div></div>'
-    + '<div class="gray" style="text-align:center;font-size:13px;padding:4px 16px 26px">'
-    + '点击日期查看或补记' + esc(wc.name) + '的工；生成 PDF 请回班组管理用「批量生成 PDF」勾选该工人</div>'
-    + '</div>';
-  $('#overlay').classList.add('show'); animateOverlayIfPending();
-  ui.overlay = 'worker-cal';
-}
-/* 工人日历点日期：当天该工人该项目记录，可新增/编辑/删除 */
-function openWorkerDaySheet(ds) {
-  var wc = workerCal;
-  var list = state.records.filter(function (r) {
-      return r.date === ds && r.projectId === wc.projectId && (r.worker || '') === wc.name;
-    }).sort(function (a, b) { return a.createdAt - b.createdAt; });
-  var p = ds.split('-');
-  var title = Number(p[1]) + '月' + Number(p[2]) + '日' + (ds === todayStr() ? ' · 今天' : '')
-    + ' · ' + wc.name;
-  openSheet(sheetHead(title)
-    + '<div class="sh-body">'
-    + (list.length ? list.map(flowItemHtml).join('')
-        : '<div class="empty" style="padding:22px">这天还没给' + esc(wc.name) + '记工</div>')
-    + '</div>'
-    + '<div class="sh-foot" style="display:flex;gap:12px">'
-    + '<button class="btn-outline" style="flex:1" data-act="wcal-day-jie" data-date="' + ds + '">记借支/结算</button>'
-    + '<button class="btn-primary" style="flex:1;width:auto" data-act="wcal-day-record" data-date="' + ds + '">记工</button></div>');
-}
-/* 工人明细：复用记工表格样式，按工人过滤（累计汇总+流水，可编辑） */
-function openWorkerTable(name, kind, isRestore) {
-  kind = kind || '';
-  if (isRestore) currentScreen = { type: 'worker-table', name: name, kind: kind };
-  else pushScreen({ type: 'worker-table', name: name, kind: kind });
-  var sum = summarize(state.records, state.projects, { worker: name });
-  var list = state.records.filter(function (r) {
-      return (r.worker || '') === name && (!kind || r.kind === kind);
-    }).slice().sort(function (a, b) { return b.date.localeCompare(a.date) || b.createdAt - a.createdAt; });
-  var chips = [['', '全部']].concat(Object.keys(KIND_LABEL).map(function (k) { return [k, KIND_LABEL[k]]; }))
-    .map(function (c) {
-      return '<button class="chip' + (kind === c[0] ? ' on' : '') + '" data-act="worker-table-kind" data-v="' + c[0]
-        + '" data-name="' + esc(name) + '">' + c[1] + '</button>';
-    }).join('');
-  var rows = list.map(function (r) {
-    var green = r.kind === 'jie' || r.kind === 'jiesuan';
+  var statsProj = ui.statsProjId ? projById(ui.statsPro

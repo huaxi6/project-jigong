@@ -308,6 +308,25 @@ function fmtMoney(n, hide) {
   return (v % 1 === 0) ? String(v) : v.toFixed(2).replace(/0$/, '');
 }
 function fmtNum(n) { var v = round2(n); return (v % 1 === 0) ? String(v) : String(v); }
+/* 记工公式文案：上班个工×单价；加班×后面显示自动计算的加班总金额
+   （选工天：加班个工×单价；选小时折工：小时/折工小时×单价；按小时：小时×小时价）。
+   例：加班 2 小时 × 166.67 元、加班 3 小时 × 250 元。 */
+function workFormulaText(std, calc, otChoice) {
+  var txt = fmtNum(calc.gong) + ' 个工 × ' + fmtNum(std.price) + ' 元';
+  if (calc.otHours > 0 || calc.otGong > 0) {
+    var otAmount;
+    if (otChoice === 'gong') {
+      otAmount = round2(num(calc.otGong) * num(std.price));
+      txt += '，加班 ' + fmtNum(calc.otGong) + ' 个工 × ' + fmtMoney(otAmount) + ' 元';
+    } else {
+      otAmount = std.otMode === 'hour'
+        ? round2(num(calc.otHours) * num(std.otHourPrice))
+        : round2(num(std.otHours) > 0 ? num(calc.otHours) / num(std.otHours) * num(std.price) : 0);
+      txt += '，加班 ' + fmtNum(calc.otHours) + ' 小时 × ' + fmtMoney(otAmount) + ' 元';
+    }
+  }
+  return txt;
+}
 
 /* 日历日期格标记：按查看范围汇总每日工钱/休息/加班小时（点工+包工）/借支绿点。
    加班时长与金额无关，隐藏金额时照常显示。projectId 为空=全部项目。 */
@@ -502,7 +521,7 @@ function buildPdfFromJpegs(images) {
 
 /* ---------- GitHub 更新检查（纯函数） ---------- */
 var GITHUB_REPO = 'huaxi6/project-jigong';
-var APP_VERSION = '1.0.37'; /* v1.0.37 安全橙工业风（双系统 GitHub 发布） */
+var APP_VERSION = '1.0.46'; /* v1.0.46 全机型适配（直接 APK） */
 function parseVersion(v) {
   var m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -558,6 +577,17 @@ function parseChangelogHistory(text) {
   });
   return groups;
 }
+/* 更新日志只显示当前版本（v1.0.43）：按版本号过滤，找不到当前版时退回最新一条，绝不带出旧版本 */
+function currentChangelogGroups(text, cur) {
+  var groups = parseChangelogHistory(text);
+  var mine = groups.filter(function (g) { return g.version === cur; });
+  if (mine.length) return mine.slice(0, 1);
+  return groups.slice(0, 1);
+}
+/* 未来日期拦截（v1.0.43）：ds/today 均为 YYYY-MM-DD，字符串比较即日期比较 */
+function isFutureDate(ds, today) {
+  return !!ds && !!today && String(ds) > String(today);
+}
 function fmtBytes(n) {
   n = Number(n) || 0;
   if (n < 1024) return Math.round(n) + ' B';
@@ -590,6 +620,11 @@ function backupEntrySubText(meta) {
   var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
   return (meta.lastAutoBackupOk ? '上次自动备份 ' : '上次自动备份失败 ')
     + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+}
+/* 用户须知首次同意（v1.0.39）：只有全新安装（本地无任何旧数据）且未同意过才弹；
+   已安装/覆盖更新（已有数据）视为已同意，永不弹 */
+function shouldShowNotice(hasExistingData, agreed) {
+  return !hasExistingData && !agreed;
 }
 /* iOS v1.0.28 起删除自定义备份位置：只用默认本机 Documents，
    旧版选过的位置一律清除（安卓不受影响，任意位置保留） */
@@ -645,6 +680,7 @@ if (typeof module !== 'undefined' && module.exports) {
     MAX_PROJECTS: MAX_PROJECTS, KIND_LABEL: KIND_LABEL, JIE_CATS: JIE_CATS, REST_TYPES: REST_TYPES,
     round2: round2, defaultStd: defaultStd, makeProject: makeProject,
     workAmount: workAmount, gongFromHours: gongFromHours, liangAmount: liangAmount, workCalc: workCalc,
+    workFormulaText: workFormulaText,
     summarize: summarize, monthRange: monthRange, presetRange: presetRange,
     monthKey: monthKey, parseMonthKey: parseMonthKey, shiftMonthKey: shiftMonthKey,
     sortMonthKeys: sortMonthKeys, quickMonthKeys: quickMonthKeys,
@@ -659,10 +695,12 @@ if (typeof module !== 'undefined' && module.exports) {
     GITHUB_REPO: GITHUB_REPO, APP_VERSION: APP_VERSION, DEFAULT_PROJECT_NAME: DEFAULT_PROJECT_NAME,
     normalizeState: normalizeState, backupPlaceLabelFor: backupPlaceLabelFor, backupFailHint: backupFailHint,
     clearCustomBackupForIos: clearCustomBackupForIos, backupEntrySubText: backupEntrySubText,
+    shouldShowNotice: shouldShowNotice,
     parseVersion: parseVersion, compareVersion: compareVersion,
     pickReleaseAsset: pickReleaseAsset, parseGithubRelease: parseGithubRelease,
     shouldPromptUpdate: shouldPromptUpdate, fmtBytes: fmtBytes,
-    parseChangelogItems: parseChangelogItems, parseChangelogHistory: parseChangelogHistory
+    parseChangelogItems: parseChangelogItems, parseChangelogHistory: parseChangelogHistory,
+    currentChangelogGroups: currentChangelogGroups, isFutureDate: isFutureDate
   };
 }
 
@@ -672,6 +710,8 @@ if (typeof document !== 'undefined') (function () {
 var LS_KEY = 'jigong_v1';
 var LS_BAK_KEY = 'jigong_v1_bak';      /* 本地双份冗余：备份键 */
 var LS_META_KEY = 'jigong_v1_meta';    /* 自动备份状态（上次时间/成败） */
+var LS_AGREE_KEY = 'jigong_notice_agreed_v1'; /* 用户须知已同意标记 */
+var noticeHasExistingData = false;     /* 本地已有旧数据=已安装用户，不弹须知 */
 var AUTO_BACKUP_NAME = '记工自动备份.json';
 var loadRecoveredFromBak = false, dataLostSuspect = false;
 var state = load();
@@ -700,6 +740,14 @@ function clearIosCustomBackup() {
   }
 }
 clearIosCustomBackup();
+/* 已有数据的老用户视为已同意并落标记；全新安装未同意才需要同意页 */
+var noticeAgreedFlag = false;
+try { noticeAgreedFlag = localStorage.getItem(LS_AGREE_KEY) === '1'; } catch (e) {}
+if (noticeHasExistingData && !noticeAgreedFlag) {
+  noticeAgreedFlag = true;
+  try { localStorage.setItem(LS_AGREE_KEY, '1'); } catch (e) {}
+}
+var needNoticeGate = shouldShowNotice(noticeHasExistingData, noticeAgreedFlag);
 var ui = {
   tab: 'calendar',            /* calendar | stats | projects | mine */
   calY: null, calM: null,     /* 日历当前年月 */
@@ -726,133 +774,4 @@ function slideEl(el, fromX, dur) {
   if (!el || !el.animate) return null;
   try {
     if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
-    if (el.getAnimations) el.getAnimations().forEach(function (a) { a.cancel(); });
-    return el.animate(
-      [{ transform: 'translateX(' + fromX + 'px)', opacity: 0.35 },
-       { transform: 'translateX(0)', opacity: 1 }],
-      { duration: dur || 280, easing: 'cubic-bezier(.32,.72,.24,1)' });
-  } catch (e) { return null; }
-}
-function animateOverlayIfPending() {
-  if (!pendingOverlayAnim) return;
-  var d = pendingOverlayAnim; pendingOverlayAnim = 0;
-  var ov = $('#overlay');
-  ov.style.display = ''; ov.style.pointerEvents = '';
-  slideEl(ov, d > 0 ? 56 : -56, 300);
-  window.__lastPageAnim = { type: 'overlay', dir: d, at: Date.now() };
-}
-function snapshotScreen() {
-  if (!ui.overlay || !currentScreen) return null;
-  if (currentScreen.type === 'form' && form) {
-    collectForm();
-    return { type: 'form', form: JSON.parse(JSON.stringify(form)) };
-  }
-  if (currentScreen.type === 'new') {
-    var nm = $('#np-name');
-    if (nm && editingProject) editingProject.name = nm.value;
-    return { type: 'new', project: editingProject };
-  }
-  return currentScreen;
-}
-function pushScreen(next) {
-  pendingOverlayAnim = 1; /* 二级页进入：右滑入 */
-  overlayExitToken++;
-  var prev = snapshotScreen();
-  if (prev) navStack.push(prev);
-  currentScreen = next;
-}
-function restoreScreen(scr) {
-  currentScreen = scr;
-  if (scr.type === 'form') { form = JSON.parse(JSON.stringify(scr.form)); renderForm(); }
-  else if (scr.type === 'settings') openProjectSettings(scr.pid, true);
-  else if (scr.type === 'new') { editingProject = scr.project; renderNewProject(); }
-  else if (scr.type === 'flow') openFlow(scr.title, scr.filterFn, true);
-  else if (scr.type === 'table') openProjectTable(scr.pid, scr.kind, true);
-  else if (scr.type === 'worker-table') openWorkerTable(scr.name, scr.kind, true);
-  else if (scr.type === 'worker-cal') openWorkerCalendar(scr.name, scr.projectId, true, scr.y, scr.m);
-  else if (scr.type === 'backup-settings') openBackupSettings(true);
-  else if (scr.type === 'pdf-share') openPdfShare(scr.source, true);
-}
-/* 关闭当前二级页，退回进入它的页面；没有上一层则回 tab 页 */
-function popOverlay() {
-  var prev = navStack.pop();
-  if (prev) { pendingOverlayAnim = -1; restoreScreen(prev); render(); }
-  else { render(-1); closeOverlay(); }
-}
-function goTab(t) {
-  var dir = 0;
-  if (ui.tab !== t) {
-    var order = ['calendar', 'stats', 'projects', 'mine'];
-    dir = order.indexOf(t) > order.indexOf(ui.tab) ? 1 : -1;
-    if (tabStack[tabStack.length - 1] !== ui.tab) tabStack.push(ui.tab);
-    if (tabStack.length > 20) tabStack.shift();
-    ui.tab = t;
-  }
-  lastBackAt = 0;
-  render(dir);
-}
-window.handleBack = function () {
-  var sh = $('#sheet');
-  if (sh && sh.classList.contains('show')) {
-    if (batchPicker) { bpReturn(); } else closeSheet(); /* 选择器抽屉返回先回批量页，逐层退 */
-    lastBackAt = 0; return true;
-  }
-  if (ui.overlay) { popOverlay(); lastBackAt = 0; return true; }
-  if (ui.tab !== 'calendar') {
-    var prev = null;
-    while (tabStack.length) { var t = tabStack.pop(); if (t !== ui.tab) { prev = t; break; } }
-    var order = ['calendar', 'stats', 'projects', 'mine'];
-    var dir = order.indexOf(prev || 'calendar') > order.indexOf(ui.tab) ? 1 : -1;
-    ui.tab = prev || 'calendar';
-    lastBackAt = 0;
-    render(dir);
-    return true;
-  }
-  var now = Date.now();
-  if (now - lastBackAt < 2000) { lastBackAt = 0; return false; }
-  lastBackAt = now;
-  toast('再按一次退出');
-  return true;
-};
-
-function tryParseState(raw) {
-  if (!raw) return null;
-  try { return normalizeState(JSON.parse(raw)); } catch (e) { return null; }
-}
-function loadMeta() {
-  try { return JSON.parse(localStorage.getItem(LS_META_KEY)) || {}; } catch (e) { return {}; }
-}
-function load() {
-  var raw = null, bakRaw = null;
-  try { raw = localStorage.getItem(LS_KEY); } catch (e) {}
-  var s = tryParseState(raw);
-  if (s) return s;
-  try { bakRaw = localStorage.getItem(LS_BAK_KEY); } catch (e) {}
-  var bak = tryParseState(bakRaw);
-  if (bak) { loadRecoveredFromBak = true; return bak; }
-  /* 主/备份键都读不出：若曾经有过数据或自动备份过，提示引导恢复，不静默当新装 */
-  if (raw || bakRaw || loadMeta().lastAutoBackupAt) dataLostSuspect = true;
-  var p = makeProject(DEFAULT_PROJECT_NAME, 'personal');
-  return { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', appearance: 'system', splashEnabled: true, calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', backupFileUri: '', backupFileName: '', backupDirPath: '', teamWorkers: [], projects: [p], records: [] };
-}
-/* 自动备份（v1.0.15）：数据变更防抖 2 秒后把完整备份 JSON 写到手机
-   「下载」文件夹固定文件（原生 MediaStore 同名覆盖），失败静默，
-   状态记在 meta 供「我的」页显示。 */
-var autoBackupTimer = 0, autoBackupManual = false, suppressAutoBackupOnce = false;
-/* 自定义备份位置显示名；未设置=默认下载文件夹 */
-function backupDirLabel() { return isIosApp() ? '本机 Documents / 记工自动备份.json' : backupPlaceLabelFor(state); }
-function hasCustomBackup() { return !isIosApp() && !!(state.backupDirPath || state.backupFileUri || state.backupDirUri); }
-function scheduleAutoBackup() {
-  if (dataLostSuspect) return; /* 数据疑似丢失未处理前不覆盖旧自动备份 */
-  clearTimeout(autoBackupTimer);
-  autoBackupTimer = setTimeout(function () { doAutoBackup(false); }, 2000);
-}
-function doAutoBackup(manual) {
-  var text = JSON.stringify(state, null, 2);
-  window.__lastAutoBackup = { name: AUTO_BACKUP_NAME, text: text, dirUri: state.backupDirUri || '', fileUri: state.backupFileUri || '', dirPath: state.backupDirPath || '' };
-  if (!isIosApp() && window.AndroidBridge && state.backupDirPath && AndroidBridge.autoBackupToPath) {
-    /* 任意文件夹真实路径：直接写该目录下固定文件；权限被收回/目录被删时
-       原生回退下载文件夹并标 customFailed */
-    autoBackupManual = !!manual;
-    try { AndroidBridge.autoBackupToPath(state.backupDirPath, AUTO_BACKUP_NAME, text); return; } catch (e) {}
-  }
+    if (el.getAnimations) el.getAnimations().forEach(function (a) 

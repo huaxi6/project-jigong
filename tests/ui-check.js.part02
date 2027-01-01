@@ -1,3 +1,170 @@
+dth / 2, window.innerHeight - 40);
+    return {
+      saveVisible: save.bottom <= window.innerHeight && save.height >= 48,
+      topIsOverlay: !!(el && el.closest && el.closest('#overlay'))
+    };
+  });
+  ok(cover.saveVisible, '二级页保存按钮不被底栏遮挡');
+  ok(cover.topIsOverlay, '二级页底栏区域被浮层盖住');
+  ok(await back() === true, '返回退记工表单');
+  await page.waitForTimeout(250);
+  /* 内容滚到底栏下方透出 + 截图：造多个项目让列表变长，把项目卡滚到栏下透出模糊文字
+     （默认数据每页只有一屏、栏下无内容；后续 PDF 段会重设数据，不受影响） */
+  await page.evaluate(() => {
+    const st = JSON.parse(localStorage.getItem('jigong_v1'));
+    const base = st.projects[0];
+    for (let i = 2; i <= 10; i++) {
+      const c = JSON.parse(JSON.stringify(base));
+      c.id = 'pglass' + i; c.name = '工地项目' + i; c.createdAt = i;
+      st.projects.push(c);
+    }
+    localStorage.setItem('jigong_v1', JSON.stringify(st));
+  });
+  await page.reload();
+  await page.waitForTimeout(500);
+  await page.click('[data-act="tab"][data-tab="projects"]');
+  await page.waitForTimeout(500);
+  const underBar = await page.evaluate(() => {
+    const p = document.getElementById('page');
+    p.scrollTop = 420; /* 中段滚动：项目卡正好经过底栏下方 */
+    return new Promise(res => setTimeout(() => {
+      const pill = document.querySelector('#tabbar .tab-pill').getBoundingClientRect();
+      const els = document.elementsFromPoint(pill.left + pill.width / 2, pill.top + pill.height / 2);
+      res({ under: els.some(e => e.closest && e.closest('#page')),
+            cardUnder: els.some(e => e.closest && e.closest('.card')) });
+    }, 120));
+  });
+  ok(underBar.under && underBar.cardUnder, '页面内容确实滚到底栏下方透出: ' + JSON.stringify(underBar));
+  await page.waitForTimeout(200);
+  await shot('19-tabbar-scroll');
+  /* 点按切换到统计：静止态高亮胶囊玻璃 + 对齐 */
+  await page.click('[data-act="tab"][data-tab="stats"]');
+  await page.waitForTimeout(550);
+  const glassStats = await page.evaluate(() => {
+    const g = document.querySelector('#tabbar .tab-glider'), on = document.querySelector('#tabbar .tab-btn.on');
+    const gr = g.getBoundingClientRect(), or2 = on.getBoundingClientRect(), cs = getComputedStyle(g);
+    return { tab: on.dataset.tab, dev: Math.abs((gr.left + gr.width / 2) - (or2.left + or2.width / 2)),
+      backdrop: cs.backdropFilter || cs.webkitBackdropFilter || '', bg: cs.backgroundImage,
+      pillBg: getComputedStyle(document.querySelector('#tabbar .tab-pill')).backgroundImage };
+  });
+  ok(glassStats.tab === 'stats' && glassStats.dev < 3 && glassStats.backdrop.includes('blur'),
+    '点按切统计高亮玻璃胶囊对齐: ' + JSON.stringify(glassStats));
+  await shot('39-tabbar-glass-stats');
+  /* 360 宽不挤不溢出 */
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.waitForTimeout(400);
+  const narrow = await page.evaluate(() => {
+    const tabs = [...document.querySelectorAll('#tabbar .tab-btn')];
+    return {
+      sw: document.documentElement.scrollWidth, iw: window.innerWidth,
+      minTabW: Math.min(...tabs.map(b => b.getBoundingClientRect().width)),
+      labelsFit: tabs.every(b => b.scrollWidth <= b.clientWidth + 1)
+    };
+  });
+  ok(narrow.sw <= narrow.iw + 1 && narrow.minTabW >= 48 && narrow.labelsFit,
+    '360宽底栏不溢出不截断: tab宽' + narrow.minTabW.toFixed(0));
+  await shot('20-tabbar-360');
+  await page.setViewportSize({ width: 412, height: 915 });
+
+  /* ===== v1.0.4/v1.0.5：PDF 分享（精简样式+显示/隐藏工资选择） ===== */
+  await page.evaluate(() => {
+    const now = new Date(), y = now.getFullYear(), m = now.getMonth() + 1;
+    const p = n => (n < 10 ? '0' : '') + n;
+    const d = day => y + '-' + p(m) + '-' + p(day);
+    const std = price => ({ hours: 8, price, otHours: 6, otMode: 'gong', otHourPrice: Math.round(price / 6 * 100) / 100 });
+    const proj = { id: 'ptest', name: '测试', type: 'personal', createdAt: 1, workers: [], dian: std(350), bao: std(260) };
+    const proj2 = { id: 'pyinchuan', name: '银川1', type: 'personal', createdAt: 2, workers: [], dian: std(500), bao: std(260) };
+    const rec = (id, date, kind, amount, extra) =>
+      Object.assign({ id, projectId: 'ptest', date, kind, amount, worker: '', note: '', photo: '', createdAt: Number(id.slice(1)) }, extra || {});
+    const state = {
+      role: 'worker', nickname: '张三', sort: 'created', hideMoney: false,
+      calProjectId: 'ptest', lastProjectId: 'ptest', projects: [proj, proj2],
+      records: [
+        rec('r1', d(1), 'dian', 525, { workGong: 1, otHours: 3 }),
+        rec('r2', d(2), 'bao', 260, { workGong: 1, otHours: 0 }),
+        rec('r3', d(2), 'liang', 350, { name: '砌砖', qty: 10, unit: '㎡', unitPrice: 35 }),
+        rec('r4', d(2), 'jiesuan', 1000, {}),
+        rec('r5', d(3), 'jie', 500, { category: '生活费', note: '预支生活费' }),
+        rec('r6', d(now.getDate()), 'dian', 525, { workGong: 1, otHours: 3 }),
+        rec('r8', d(4), 'rest', 0, { restType: '天气不好', fromKind: 'dian', workGong: 0, otHours: 0 }),
+        { id: 'r7', projectId: 'pyinchuan', date: d(1), kind: 'dian', amount: 500, workGong: 1, otHours: 0, worker: '', note: '', photo: '', createdAt: 7 }
+      ]
+    };
+    localStorage.setItem('jigong_v1', JSON.stringify(state));
+  });
+  await page.reload();
+  await page.waitForTimeout(500);
+  ok((await text('#page')).includes('测试'), 'PDF测试数据载入日历选中测试项目');
+
+  /* ===== v1.0.9：日历红休 + 加班时长（隐藏金额仍显示） ===== */
+  const calMarks = await page.evaluate(() => {
+    const now = new Date(), p2 = n => (n < 10 ? '0' : '') + n;
+    const ds = d => now.getFullYear() + '-' + p2(now.getMonth() + 1) + '-' + p2(d);
+    const cell = d => document.querySelector('.cal-day[data-date="' + ds(d) + '"]');
+    const st = JSON.parse(localStorage.getItem('jigong_v1'));
+    const otOf = d => st.records.filter(r => r.projectId === 'ptest' && r.date === ds(d)
+      && (r.kind === 'dian' || r.kind === 'bao')).reduce((a, r) => a + (r.otHours || 0), 0);
+    const restEl = cell(4).querySelector('.mark.rest');
+    const otEl = cell(1).querySelector('.mark.ot');
+    const heights = [...document.querySelectorAll('#page .cal-day')].map(b => b.getBoundingClientRect().height);
+    return {
+      restText: restEl && restEl.textContent, restColor: restEl && getComputedStyle(restEl).color,
+      otText: otEl && otEl.textContent, otColor: otEl && getComputedStyle(otEl).color,
+      expectOt: otOf(1), day2Ot: cell(2).querySelector('.mark.ot').textContent, expectDay2Ot: otOf(2),
+      minH: Math.min(...heights), maxH: Math.max(...heights),
+      otFits: otEl.scrollWidth <= otEl.clientWidth + 1 && otEl.getBoundingClientRect().width <= cell(1).getBoundingClientRect().width + 1,
+      jieDots3: cell(3).querySelectorAll('.jie-dot').length,
+      jieDotColor: (() => { const d = cell(3).querySelector('.jie-dot'); return d && getComputedStyle(d).backgroundColor; })(),
+      jieDotSize: (() => { const d = cell(3).querySelector('.jie-dot'); return d && d.getBoundingClientRect().width; })(),
+      jieDotsRest: cell(4).querySelectorAll('.jie-dot').length,
+      jieDotsOt: cell(1).querySelectorAll('.jie-dot').length,
+      jieDotsNone: cell(5).querySelectorAll('.jie-dot').length
+    };
+  });
+  ok(calMarks.restText === '休' && calMarks.restColor === 'rgb(229, 57, 53)',
+    '休息日休字红色: ' + calMarks.restColor);
+  ok(calMarks.otText === '加班' + calMarks.expectOt + '小时' && calMarks.otColor === 'rgb(245, 124, 0)',
+    '有加班日期显示橙色加班时长: ' + calMarks.otText);
+  ok(calMarks.expectDay2Ot > 0 || calMarks.day2Ot === '', '无加班日期不显示加班时长');
+  ok(calMarks.maxH - calMarks.minH < 1, '日期格高度统一预留: ' + calMarks.minH.toFixed(0) + 'px');
+  ok(calMarks.otFits, '加班时长文字不溢出日期格');
+  ok(calMarks.jieDots3 === 1 && calMarks.jieDotColor === 'rgb(29, 185, 84)'
+    && calMarks.jieDotSize >= 6 && calMarks.jieDotSize <= 8,
+    '借支日一个绿点: ' + calMarks.jieDotColor + ' ' + calMarks.jieDotSize + 'px');
+  ok(calMarks.jieDotsNone === 0 && calMarks.jieDotsRest === 0 && calMarks.jieDotsOt === 0,
+    '无借支/休息/加班日无绿点（不遮挡休与加班标记）');
+  /* 隐藏金额：¥**** 但加班时长照常显示 */
+  await page.click('[data-act="toggle-eye"]');
+  await page.waitForTimeout(250);
+  const hiddenMarks = await page.evaluate(() => {
+    const now = new Date(), p2 = n => (n < 10 ? '0' : '') + n;
+    const ds1 = now.getFullYear() + '-' + p2(now.getMonth() + 1) + '-01';
+    const c = document.querySelector('.cal-day[data-date="' + ds1 + '"]');
+    return { amt: c.querySelector('.mark:not(.ot)').textContent,
+             ot: c.querySelector('.mark.ot').textContent,
+             otVisible: getComputedStyle(c.querySelector('.mark.ot')).visibility,
+             jieDots: document.querySelectorAll('#page .cal-day .jie-dot').length };
+  });
+  ok(hiddenMarks.amt.includes('****'), '隐藏金额时日期金额为****: ' + hiddenMarks.amt);
+  ok(hiddenMarks.ot === calMarks.otText && hiddenMarks.otVisible === 'visible',
+    '隐藏金额时加班时长仍显示: ' + hiddenMarks.ot);
+  ok(hiddenMarks.jieDots === 1, '隐藏金额时借支绿点照常显示');
+  await shot('32-calendar-ot-hide');
+  await page.click('[data-act="toggle-eye"]');
+  await page.waitForTimeout(250);
+  ok((await page.evaluate(() => {
+    const now = new Date(), p2 = n => (n < 10 ? '0' : '') + n;
+    const c = document.querySelector('.cal-day[data-date="' + now.getFullYear() + '-' + p2(now.getMonth() + 1) + '-01"]');
+    return c.querySelector('.mark.ot').textContent;
+  })) === calMarks.otText, '显示金额时加班时长同样显示');
+  await page.evaluate(() => {
+    window.__pdfShare = null;
+    window.AndroidBridge = {
+      sharePdf: (name, b64) => { window.__pdfShare = { name, b64 }; },
+      setUpdateUiOpen: () => {}, getVersion: () => '1.0.15', getUpdateSource: () => ''
+    };
+  });
+  ok(await page.locator('[data-act="share-month"]').count() === 1, '主日历页分享按钮保留');
   const shareBtn = await page.evaluate(() => { const b = document.querySelector('[data-act="share-month"]');
     const cs = getComputedStyle(b), r = b.getBoundingClientRect();
     return { txt: b.textContent.trim(), radius: cs.borderRadius, color: cs.color,
@@ -344,314 +511,11 @@
   /* 日期多选 day6 一起记休息并保存 */
   await page.click('[data-act="form-date"]');
   await page.waitForTimeout(300);
-  const nowD = new Date(), p3 = n => (n < 10 ? '0' : '') + n;
+  const nowD = new Date(2027, 0, 15), p3 = n => (n < 10 ? '0' : '') + n;
   const d6 = nowD.getFullYear() + '-' + p3(nowD.getMonth() + 1) + '-06';
-  await page.click('#sheet .cal-day[data-date="' + d6 + '"]');
-  await page.waitForTimeout(200);
-  await page.click('[data-act="datepick-ok"]');
-  await page.waitForTimeout(250);
-  await page.click('[data-act="form-save"]');
-  await page.waitForTimeout(400);
-  const restCount = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem('jigong_v1')).records.filter(r => r.kind === 'rest').length);
-  ok(restCount === 3, '多选日期批量记休息（种子1+新增2=3）: ' + restCount);
-  ok((await text(daySel(5))).includes('休') && (await text(daySel(6))).includes('休'), '日历新增休息日均显示休');
-  /* 当天记录可见原因，点开编辑回显，删除 */
-  await page.click(daySel(5));
+  await page.click('#sheet .cal-day[data-date="2027-01-20"]');
   await page.waitForTimeout(300);
-  ok((await text('#sheet')).includes('休息') && (await text('#sheet')).includes('天气不好'), '当天记录显示休息及原因');
-  await page.click('#sheet .flow-item');
+  ok((await text('#sheet')).includes('还未到日期哦'), '日期多选点未来日期被拦截不选中');
+  await page.click('[data-act="future-ok"]');
   await page.waitForTimeout(300);
-  ov = await text('#overlay');
-  ok(ov.includes('天气不好') && ov.includes('0.00') && ov.includes('删除这条记录'), '休息记录编辑回显');
-  await page.click('[data-act="form-delete-record"]');
-  await page.waitForTimeout(250);
-  await page.click('[data-act="confirm-ok"]');
-  await page.waitForTimeout(400);
-  ok(await page.evaluate(() =>
-    JSON.parse(localStorage.getItem('jigong_v1')).records.filter(r => r.kind === 'rest').length) === 2,
-    '休息记录可删除');
-  /* 记工表格休息行 + 筛选；旧记录编辑兼容 */
-  await page.click('[data-act="tab"][data-tab="projects"]');
-  await page.waitForTimeout(300);
-  await page.locator('.card', { hasText: '测试' }).locator('[data-act="proj-table"]').first().click();
-  await page.waitForTimeout(300);
-  let tbl2 = await text('#overlay');
-  ok(tbl2.includes('休息') && tbl2.includes('天气不好'), '记工表格休息行显示原因');
-  await page.click('[data-act="table-kind"][data-v="rest"]');
-  await page.waitForTimeout(250);
-  ok(await page.evaluate(() => document.querySelectorAll('.tbl-row').length) === 2, '表格筛选休息2行');
-  await page.click('[data-act="table-kind"][data-v="dian"]');
-  await page.waitForTimeout(250);
-  await page.locator('.tbl-row').first().click();
-  await page.waitForTimeout(300);
-  ov = await text('#overlay');
-  ok(ov.includes('1个工') && ov.includes('3.0小时') && ov.includes('525.00'), '旧点工记录编辑回显1个工+加班3小时=525');
-  await back();
-  await page.waitForTimeout(300);
-  await back();
-  await page.waitForTimeout(300);
-  /* 统计不计休息 */
-  await page.click('[data-act="tab"][data-tab="stats"]');
-  await page.waitForTimeout(300);
-  const statsTxt = await text('#page');
-  ok(!statsTxt.includes('天气不好'), '统计页不显示休息原因');
-  await page.click('[data-act="tab"][data-tab="calendar"]');
-  await page.waitForTimeout(300);
-
-  /* ===== v1.0.4：底栏拖动玻璃透镜 ===== */
-  async function pillGeom() {
-    return page.evaluate(() => {
-      const pill = document.querySelector('#tabbar .tab-pill');
-      const r = pill.getBoundingClientRect();
-      return { left: r.left, top: r.top, width: r.width, height: r.height, tabW: (r.width - 10) / 4 };
-    });
-  }
-  async function pointer(type, x, y) {
-    await page.evaluate(([t, cx, cy]) => {
-      const pill = document.querySelector('#tabbar .tab-pill');
-      pill.dispatchEvent(new PointerEvent(t, {
-        pointerId: 7, clientX: cx, clientY: cy, bubbles: true,
-        isPrimary: true, pointerType: 'touch'
-      }));
-    }, [type, x, y]);
-  }
-  const g0 = await pillGeom();
-  const tabX = i => g0.left + 5 + g0.tabW * (i + 0.5);
-  const midY = g0.top + g0.height / 2;
-  ok((await activeTab()) === 'calendar', '透镜测试起点在日历');
-  await pointer('pointerdown', tabX(0), midY);
-  await page.waitForTimeout(120);
-  await pointer('pointermove', tabX(1), midY);
-  await page.waitForTimeout(400);
-  await shot('37-tabbar-lens-stats');
-  await pointer('pointermove', tabX(2), midY);
-  await page.waitForTimeout(450);
-  const lensState = await page.evaluate(() => {
-    const lens = document.querySelector('#tabbar .tab-lens');
-    const on = document.querySelector('#tabbar .tab-btn.lens-on');
-    const cs = getComputedStyle(lens);
-    return {
-      shown: lens.classList.contains('show'), opacity: Number(cs.opacity),
-      transform: lens.style.transform, lensOnTab: on && on.dataset.tab,
-      lensW: lens.getBoundingClientRect().width,
-      lensH: lens.getBoundingClientRect().height,
-      cloneTransform: document.querySelector('#tabbar .lens-clone').style.transform,
-      cloneOnTab: (document.querySelector('#tabbar .lens-clone .clone-btn.on') || {}).dataset?.tab,
-      cloneIconW: document.querySelector('#tabbar .lens-clone .clone-btn.on svg').getBoundingClientRect().width,
-      cloneIconH: document.querySelector('#tabbar .lens-clone .clone-btn.on svg').getBoundingClientRect().height,
-      lensCx: lens.getBoundingClientRect().left + lens.getBoundingClientRect().width / 2,
-      pillH: document.querySelector('#tabbar .tab-pill').getBoundingClientRect().height,
-      gliderOpacity: Number(getComputedStyle(document.querySelector('#tabbar .tab-glider')).opacity),
-      lensCount: document.querySelectorAll('#tabbar .tab-lens').length
-    };
-  });
-  ok(lensState.shown && lensState.opacity > 0.9, '拖动中透镜气泡显示: ' + lensState.transform);
-  ok(lensState.lensOnTab === 'projects', '透镜覆盖项目tab并放大高亮');
-  const lensRatio = lensState.lensW / lensState.lensH;
-  ok(lensState.lensW > lensState.lensH && lensRatio > 1.25 && lensRatio < 1.48
-    && lensState.lensW > 90 && lensState.lensW < 106
-    && lensState.lensH > lensState.pillH && lensState.lensH < lensState.pillH * 1.2,
-    '透镜横向椭圆约98x72高略超栏: 宽' + lensState.lensW.toFixed(0) + ' 高' + lensState.lensH.toFixed(0)
-    + ' 宽高比' + lensRatio.toFixed(2) + ' 胶囊高' + lensState.pillH.toFixed(0));
-  ok(lensState.cloneTransform.includes('scale(1.35)') && lensState.cloneOnTab === 'projects'
-    && lensState.cloneIconW > 30 && lensState.cloneIconW < 38
-    && Math.abs(lensState.cloneIconW - lensState.cloneIconH) < 1.5,
-    '透镜内克隆等比放大1.35倍图标不变形: ' + lensState.cloneTransform + ' 图标宽' + lensState.cloneIconW.toFixed(0));
-  ok(Math.abs(lensState.lensCx - tabX(2)) < 6,
-    '透镜中心对准项目tab: 偏差' + Math.abs(lensState.lensCx - tabX(2)).toFixed(1));
-  ok(lensState.gliderOpacity === 0 && lensState.lensCount === 1,
-    '拖动中只有一个高亮（胶囊隐藏、透镜唯一）');
-  await shot('21-tabbar-lens');
-  await pointer('pointermove', tabX(3), midY);
-  await page.waitForTimeout(400);
-  await shot('38-tabbar-lens-mine');
-  await pointer('pointermove', tabX(2), midY);
-  await page.waitForTimeout(400);
-  await pointer('pointerup', tabX(2), midY);
-  await page.waitForTimeout(380);
-  ok((await activeTab()) === 'projects', '松手切换到手指所在项目tab');
-  const afterUp = await page.evaluate(() => {
-    const lens = document.querySelector('#tabbar .tab-lens');
-    const cs = getComputedStyle(lens);
-    const glider = document.querySelector('#tabbar .tab-glider').getBoundingClientRect();
-    const on = document.querySelector('#tabbar .tab-btn.on').getBoundingClientRect();
-    return { shown: lens.classList.contains('show'), opacity: Number(cs.opacity),
-      visibility: cs.visibility, gliderDx: Math.abs(glider.left - on.left),
-      pageText: document.querySelector('#page').textContent };
-  });
-  ok(!afterUp.shown && afterUp.opacity === 0 && afterUp.visibility === 'hidden',
-    '松手后透镜回弹收缩彻底消失不残留: opacity=' + afterUp.opacity + ' visibility=' + afterUp.visibility);
-  ok(afterUp.gliderDx < 2, '松手后高亮胶囊在目标tab: 偏差' + afterUp.gliderDx.toFixed(1));
-  ok(afterUp.pageText.includes('项目管理') && !afterUp.pageText.includes('本月工钱'),
-    '切页无重影（只有新页面内容）');
-  await shot('30-tabbar-after-drag');
-  /* 快速拖动液态拉伸 */
-  await pointer('pointerdown', tabX(2), midY);
-  await pointer('pointermove', tabX(2) + 14, midY);
-  await page.waitForTimeout(60);
-  await pointer('pointermove', tabX(0), midY);
-  let stretch = 1;
-  for (let i = 0; i < 6; i++) {
-    await page.waitForTimeout(25);
-    const ratio = await page.evaluate(() => {
-      const r = document.querySelector('#tabbar .tab-lens').getBoundingClientRect();
-      return r.width / r.height;
-    });
-    stretch = Math.max(stretch, ratio);
-  }
-  ok(stretch > 1.40 && stretch < 1.62, '快速拖动椭圆透镜液态拉伸: 宽高比=' + stretch.toFixed(3));
-  await pointer('pointermove', tabX(2), midY);
-  await page.waitForTimeout(350);
-  await pointer('pointerup', tabX(2), midY);
-  await page.waitForTimeout(380);
-  ok((await activeTab()) === 'projects', '拉伸测试后回项目tab不误切');
-  /* 拖回原 tab 松手不切换 */
-  const g1 = await pillGeom();
-  const tabX1 = i => g1.left + 5 + g1.tabW * (i + 0.5);
-  await pointer('pointerdown', tabX1(2), midY);
-  await page.waitForTimeout(100);
-  await pointer('pointermove', tabX1(0), midY);
-  await page.waitForTimeout(200);
-  await pointer('pointermove', tabX1(2), midY);
-  await page.waitForTimeout(200);
-  await pointer('pointerup', tabX1(2), midY);
-  await page.waitForTimeout(600);
-  ok((await activeTab()) === 'projects', '拖回原tab松手不切换');
-  /* 点按仍直接切换；加号不受透镜影响 */
-  await page.click('[data-act="tab"][data-tab="stats"]');
-  await page.waitForTimeout(500);
-  ok((await activeTab()) === 'stats', '点按tab仍直接切换');
-  await page.click('#tabbar .plus');
-  await page.waitForTimeout(300);
-  ok((await text('#sheet')).includes('记一笔'), '加号点按打开记一笔菜单');
-  await back();
-  await page.waitForTimeout(250);
-
-  /* v1.0.8 快速连拖两次 + 点按无透镜 + 切回高亮正常 */
-  const g2 = await pillGeom(); const tabX2 = i => g2.left + 5 + g2.tabW * (i + 0.5);
-  for (const target of [3, 0]) {
-    const cur = ['calendar','stats','projects','mine'].indexOf(await activeTab());
-    await pointer('pointerdown', tabX2(cur), midY);
-    await pointer('pointermove', tabX2(target), midY);
-    await page.waitForTimeout(90);
-    await pointer('pointerup', tabX2(target), midY);
-    await page.waitForTimeout(220);
-  }
-  ok((await activeTab()) === 'calendar', '快速连拖两次最终回日历');
-  const settled = await page.evaluate(() => {
-    const lens = document.querySelector('#tabbar .tab-lens');
-    const glider = document.querySelector('#tabbar .tab-glider').getBoundingClientRect();
-    const on = document.querySelector('#tabbar .tab-btn.on').getBoundingClientRect();
-    return { lensHidden: getComputedStyle(lens).visibility === 'hidden'
-        && Number(getComputedStyle(lens).opacity) === 0,
-      lensCount: document.querySelectorAll('#tabbar .tab-lens').length,
-      gliderDx: Math.abs(glider.left - on.left),
-      gliderOpacity: Number(getComputedStyle(document.querySelector('#tabbar .tab-glider')).opacity),
-      onTab: document.querySelector('#tabbar .tab-btn.on').dataset.tab };
-  });
-  ok(settled.lensHidden && settled.lensCount === 1, '连拖后透镜不残留不叠加');
-  ok(settled.onTab === 'calendar' && settled.gliderDx < 2 && settled.gliderOpacity > 0.9,
-    '切回日历高亮胶囊正常显示对齐');
-  await page.evaluate(() => {
-    const b = document.querySelector('[data-act="tab"][data-tab="mine"]');
-    const r = b.getBoundingClientRect();
-    b.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 9, clientX: r.left + r.width / 2,
-      clientY: r.top + r.height / 2, bubbles: true, isPrimary: true, pointerType: 'touch' }));
-  });
-  await page.waitForTimeout(120);
-  ok(!(await page.evaluate(() => document.querySelector('#tabbar .tab-lens').classList.contains('show'))),
-    '点按按下不弹透镜气泡');
-  await page.waitForTimeout(600); /* 等拖动防误触窗口(500ms)结束再点按 */
-  await page.click('[data-act="tab"][data-tab="mine"]');
-  await page.waitForTimeout(450);
-  ok((await activeTab()) === 'mine'
-    && (await page.evaluate(() => getComputedStyle(document.querySelector('#tabbar .tab-lens')).visibility)) === 'hidden',
-    '点按切到我的且无透镜残留');
-  await shot('31-tabbar-mine-clean');
-
-  /* ===== v1.0.11：主题设置 ===== */
-  ok((await text('#page')).includes('主题设置'), '我的页有主题设置入口');
-  ok(await page.locator('.ind-dots .theme-dot').count() === 8 && await page.locator('.ind-dots .theme-dot.cur').count() === 1, '主题入口8色点+当前高亮');
-  await page.click('[data-act="theme-open"]');
-  await page.waitForTimeout(300);
-  ok((await page.locator('.theme-item').count()) === 8, '主题选择共8种');
-  await shot('34-theme-sheet');
-  const themeExpect = { blue: '#118bff', green: '#0b9448', orange: '#dd6200', red: '#e5484d',
-    purple: '#6d3df0', teal: '#07879b', rose: '#d81b60', black: '#3a4048' };
-  for (const [tid, hex] of Object.entries(themeExpect)) {
-    await page.click(`[data-act="theme-set"][data-v="${tid}"]`);
-    await page.waitForTimeout(180);
-    const got = await page.evaluate(() => ({
-      v: getComputedStyle(document.documentElement).getPropertyValue('--primary').trim(),
-      avatar: getComputedStyle(document.querySelector('.avatar')).borderTopColor,
-      tick: !!document.querySelector('.theme-item.on .tick'),
-      saved: JSON.parse(localStorage.getItem('jigong_v1')).theme
-    }));
-    const rgb = 'rgb(' + [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(', ') + ')';
-    ok(got.v === hex && got.avatar === rgb && got.tick && got.saved === tid,
-      '切换主题 ' + tid + ' 主色生效头像圈跟随并保存: ' + JSON.stringify(got));
-  }
-  /* 语义色不随主题变（当前为深灰黑主题） */
-  const sem = await page.evaluate(() => {
-    const host = document.createElement('div');
-    host.innerHTML = '<button class="cal-day"><span class="jie-dot"></span>'
-      + '<span class="mark"><span class="rest-word">休</span></span>'
-      + '<span class="mark ot">加班3小时</span></button>';
-    document.body.appendChild(host);
-    const c = s => getComputedStyle(host.querySelector(s)).color;
-    const bg = getComputedStyle(host.querySelector('.jie-dot')).backgroundColor;
-    const out = { rest: c('.rest-word'), ot: c('.mark.ot'), jie: bg };
-    host.remove();
-    return out;
-  });
-  ok(sem.rest === 'rgb(229, 57, 53)' && sem.ot === 'rgb(245, 124, 0)' && sem.jie === 'rgb(29, 185, 84)',
-    '语义色不变（休红/加班橙/借支绿点）: ' + JSON.stringify(sem));
-  /* 深灰黑主题：底栏深色半透明玻璃、选中白色（当前 sheet 开着，先关） */
-  ok(await page.evaluate(() => window.handleBack()), '返回键关主题sheet（黑主题看底栏）');
-  await page.waitForTimeout(250);
-  const blackGlass = await page.evaluate(() => ({
-    theme: document.documentElement.dataset.theme,
-    pillBg: getComputedStyle(document.querySelector('#tabbar .tab-pill')).backgroundImage,
-    tabOn: getComputedStyle(document.querySelector('#tabbar .tab-btn.on')).color,
-    tabOff: getComputedStyle(document.querySelector('#tabbar .tab-btn:not(.on)')).color
-  }));
-  ok(blackGlass.theme === 'black' && blackGlass.pillBg.includes('rgba(34, 38, 44, 0.58)')
-    && blackGlass.tabOn === 'rgb(255, 255, 255)',
-    '深灰黑主题深色玻璃底栏+选中白色: ' + JSON.stringify(blackGlass));
-  await shot('40-tabbar-glass-black');
-  await page.click('[data-act="theme-open"]');
-  await page.waitForTimeout(250);
-  /* 清新绿日历页 */
-  await page.click('[data-act="theme-set"][data-v="green"]');
-  await page.waitForTimeout(200);
-  ok(await page.evaluate(() => window.handleBack()), '返回键关主题sheet');
-  await page.waitForTimeout(200);
-  ok(!(await page.evaluate(() => document.querySelector('#sheet').classList.contains('show'))), '主题sheet已关闭');
-  await page.click('[data-act="tab"][data-tab="calendar"]');
-  await page.waitForTimeout(300);
-  const greenCal = await page.evaluate(() => ({
-    card: getComputedStyle(document.querySelector('.blue-card')).backgroundColor,
-    amt: getComputedStyle(document.querySelector('.blue-card .amt')).color,
-    plus: getComputedStyle(document.querySelector('#tabbar .plus')).backgroundImage,
-    tabOn: getComputedStyle(document.querySelector('#tabbar .tab-btn.on')).color
-  }));
-  ok(greenCal.card === 'rgb(27, 27, 29)' && greenCal.amt === 'rgb(29, 185, 84)' && greenCal.plus.includes('8, 122, 60'),
-    '绿主题黑卡版式固定金额与加号变绿: ' + JSON.stringify(greenCal));
-  ok(greenCal.tabOn === 'rgb(8, 122, 60)', '绿主题底栏选中变绿');
-  await shot('35-calendar-green');
-  /* 优雅紫 + 刷新持久化 + PDF 表头跟随 */
-  await page.click('[data-act="tab"][data-tab="mine"]');
-  await page.waitForTimeout(250);
-  await page.click('[data-act="theme-open"]');
-  await page.waitForTimeout(250);
-  await page.click('[data-act="theme-set"][data-v="purple"]');
-  await page.waitForTimeout(200);
-  await page.evaluate(() => window.handleBack());
-  await page.reload();
-  await page.waitForTimeout(500);
-  ok((await page.evaluate(() =>
-    getComputedStyle(document.documentElement).getPropertyValue('--primary').trim())) === '#6d3df0',
-    '刷新后主题保留优雅紫');
-  const pdfPixel = await page.evaluate(() => {
-    const cv = window.__jigongPdf.drawReportPages(window.__jigongPdf.buildCalendarReport(true))[0];
+  ok((await text('#sheet')).includes
