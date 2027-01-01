@@ -127,7 +127,7 @@ const DEVICES = [
         if (b) b.click();
       }, txt);
       await page.waitForTimeout(450);
-      await probe(label, label === 'mine');
+      await probe(label, true); /* v1.0.50 统计/项目逐尺寸截图肉眼核对 */
       if (label === 'mine') {
         const t = await page.evaluate(() => {
           const el = document.querySelector('.ind-title');

@@ -172,7 +172,31 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   const st = await text('#page');
   ok(st.includes('全部项目') && st.includes('未结算') && st.includes('查看详细流水'), '统计页结构');
   ok(st.includes('750'), '统计工钱750');
+  /* v1.0.50 方案一工业黑卡：警示条/黑徽章/黑卡汇总/硬阴影明细/黑色分段/黑流水按钮 */
+  const indStats = await page.evaluate(() => {
+    const q = s => document.querySelector(s);
+    const cs = (el, p) => el ? getComputedStyle(el)[p] : '';
+    return { hazard: !!q('.ind-stats .hazard'), badge: !!q('.ind-stats .ind-badge'),
+      black: cs(q('.ind-stat-black'), 'backgroundColor'),
+      detailShadow: cs(q('.ind-stat-detail'), 'boxShadow'),
+      segOn: cs(q('.ind-stats .ind-seg button.on'), 'backgroundColor'),
+      flowBg: cs(q('.ind-stats .flow-link'), 'backgroundColor'),
+      title: q('.ind-stats .ind-page-title') ? q('.ind-stats .ind-page-title').textContent.trim() : '' };
+  });
+  ok(indStats.hazard && indStats.badge && indStats.black === 'rgb(27, 27, 29)'
+    && indStats.detailShadow.includes('5px 5px') && indStats.segOn === 'rgb(27, 27, 29)'
+    && indStats.flowBg === 'rgb(27, 27, 29)' && indStats.title.includes('统计'),
+    'v1.0.50 统计工业黑卡 ' + JSON.stringify(indStats));
   await shot('03-stats');
+  /* 按项目视图同款硬阴影卡 */
+  await page.click('[data-act="stats-view"][data-v="project"]');
+  await page.waitForTimeout(250);
+  ok(await page.evaluate(() => !!document.querySelector('.ind-proj-stat-card')
+    && getComputedStyle(document.querySelector('.ind-proj-stat-card')).boxShadow.includes('5px 5px')),
+    'v1.0.50 统计按项目硬阴影卡');
+  await shot('03b-stats-byproject');
+  await page.click('[data-act="stats-view"][data-v="total"]');
+  await page.waitForTimeout(200);
 
   /* 3 项目页 */
   await page.click('[data-act="tab"][data-tab="projects"]');
@@ -180,6 +204,18 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   const pj = await text('#page');
   ok(pj.includes('未命名') && !pj.includes('银川1') && pj.includes('个人记工') && pj.includes('最多可创建50个项目'), '项目页含预置未命名');
   ok(pj.includes('我是工人'), '工人身份切换入口');
+  const indProj = await page.evaluate(() => {
+    const q = s => document.querySelector(s);
+    const cs = (el, p) => el ? getComputedStyle(el)[p] : '';
+    return { hazard: !!q('.ind-projects .hazard'),
+      title: q('.ind-projects .ind-page-title') ? q('.ind-projects .ind-page-title').textContent.trim() : '',
+      segOn: cs(q('.ind-projects .ind-seg button.on'), 'backgroundColor'),
+      cardShadow: cs(q('.ind-projects .card'), 'boxShadow'),
+      cardBorder: cs(q('.ind-projects .card'), 'borderTopWidth') };
+  });
+  ok(indProj.hazard && indProj.title === '项目管理' && indProj.segOn === 'rgb(27, 27, 29)'
+    && indProj.cardShadow.includes('6px 6px') && indProj.cardBorder === '2px',
+    'v1.0.50 项目工业黑卡 ' + JSON.stringify(indProj));
   await shot('04-projects');
 
   /* 4 借支页：金额0拦截 -> 填500生活费保存 */
@@ -234,7 +270,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(200);
   const mine = await text('#page');
-  ok(mine.includes('检查更新') && mine.includes('备份设置') && !mine.includes('导出备份') && mine.includes('v1.0.49') && mine.includes('用户须知'), '我的页五项合并为备份设置入口+版本');
+  ok(mine.includes('检查更新') && mine.includes('备份设置') && !mine.includes('导出备份') && mine.includes('v1.0.50') && mine.includes('用户须知'), '我的页五项合并为备份设置入口+版本');
   await shot('10-mine');
 
   /* v1.0.39 我的页用户须知入口：全文二级页，返回回我的 */
@@ -576,113 +612,3 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   ok(bar.plusBackdrop.includes('blur') && alphaOf(bar.plusBg) >= 0.70 && alphaOf(bar.plusBg) <= 0.90,
     '加号半透明玻璃渐变: ' + bar.plusBg + ' / ' + bar.plusBackdrop);
   ok(bar.pillLeft >= 10 && bar.pillBottomGap >= 10 && bar.plusRightGap >= 10,
-    '底栏悬浮留边距: 左' + bar.pillLeft.toFixed(0) + ' 下' + bar.pillBottomGap.toFixed(0) + ' 右' + bar.plusRightGap.toFixed(0));
-  ok(Math.abs(bar.plusW - bar.plusH) < 1 && bar.plusW >= 52, '加号独立圆形按钮: ' + bar.plusW.toFixed(0) + 'px');
-  ok(bar.onCount === 1, '底栏仅一个选中态');
-  /* 四 tab 逐个可点、选中态与高亮跟随 */
-  for (const t of ['calendar', 'stats', 'mine', 'projects']) {
-    await page.click('[data-act="tab"][data-tab="' + t + '"]');
-    await page.waitForTimeout(500);
-    ok((await activeTab()) === t, '底栏切换到 ' + t);
-    const g = await page.evaluate(() => {
-      const glider = document.querySelector('#tabbar .tab-glider').getBoundingClientRect();
-      const on = document.querySelector('#tabbar .tab-btn.on').getBoundingClientRect();
-      return Math.abs((glider.left + glider.width / 2) - (on.left + on.width / 2));
-    });
-    ok(g < 3, '滑动高亮对齐选中项 ' + t + ' 偏差' + g.toFixed(1));
-  }
-  /* 二级页不被底栏遮挡：记工表单保存按钮完整可见、底栏被浮层盖住 */
-  await page.locator('.card', { hasText: '未命名' }).locator('[data-act="proj-record"]').click();
-  await page.waitForTimeout(300);
-  const cover = await page.evaluate(() => {
-    const save = document.querySelector('#overlay [data-act="form-save"]').getBoundingClientRect();
-    const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight - 40);
-    return {
-      saveVisible: save.bottom <= window.innerHeight && save.height >= 48,
-      topIsOverlay: !!(el && el.closest && el.closest('#overlay'))
-    };
-  });
-  ok(cover.saveVisible, '二级页保存按钮不被底栏遮挡');
-  ok(cover.topIsOverlay, '二级页底栏区域被浮层盖住');
-  ok(await back() === true, '返回退记工表单');
-  await page.waitForTimeout(250);
-  /* 内容滚到底栏下方透出 + 截图：造多个项目让列表变长，把项目卡滚到栏下透出模糊文字
-     （默认数据每页只有一屏、栏下无内容；后续 PDF 段会重设数据，不受影响） */
-  await page.evaluate(() => {
-    const st = JSON.parse(localStorage.getItem('jigong_v1'));
-    const base = st.projects[0];
-    for (let i = 2; i <= 10; i++) {
-      const c = JSON.parse(JSON.stringify(base));
-      c.id = 'pglass' + i; c.name = '工地项目' + i; c.createdAt = i;
-      st.projects.push(c);
-    }
-    localStorage.setItem('jigong_v1', JSON.stringify(st));
-  });
-  await page.reload();
-  await page.waitForTimeout(500);
-  await page.click('[data-act="tab"][data-tab="projects"]');
-  await page.waitForTimeout(500);
-  const underBar = await page.evaluate(() => {
-    const p = document.getElementById('page');
-    p.scrollTop = 420; /* 中段滚动：项目卡正好经过底栏下方 */
-    return new Promise(res => setTimeout(() => {
-      const pill = document.querySelector('#tabbar .tab-pill').getBoundingClientRect();
-      const els = document.elementsFromPoint(pill.left + pill.width / 2, pill.top + pill.height / 2);
-      res({ under: els.some(e => e.closest && e.closest('#page')),
-            cardUnder: els.some(e => e.closest && e.closest('.card')) });
-    }, 120));
-  });
-  ok(underBar.under && underBar.cardUnder, '页面内容确实滚到底栏下方透出: ' + JSON.stringify(underBar));
-  await page.waitForTimeout(200);
-  await shot('19-tabbar-scroll');
-  /* 点按切换到统计：静止态高亮胶囊玻璃 + 对齐 */
-  await page.click('[data-act="tab"][data-tab="stats"]');
-  await page.waitForTimeout(550);
-  const glassStats = await page.evaluate(() => {
-    const g = document.querySelector('#tabbar .tab-glider'), on = document.querySelector('#tabbar .tab-btn.on');
-    const gr = g.getBoundingClientRect(), or2 = on.getBoundingClientRect(), cs = getComputedStyle(g);
-    return { tab: on.dataset.tab, dev: Math.abs((gr.left + gr.width / 2) - (or2.left + or2.width / 2)),
-      backdrop: cs.backdropFilter || cs.webkitBackdropFilter || '', bg: cs.backgroundImage,
-      pillBg: getComputedStyle(document.querySelector('#tabbar .tab-pill')).backgroundImage };
-  });
-  ok(glassStats.tab === 'stats' && glassStats.dev < 3 && glassStats.backdrop.includes('blur'),
-    '点按切统计高亮玻璃胶囊对齐: ' + JSON.stringify(glassStats));
-  await shot('39-tabbar-glass-stats');
-  /* 360 宽不挤不溢出 */
-  await page.setViewportSize({ width: 360, height: 740 });
-  await page.waitForTimeout(400);
-  const narrow = await page.evaluate(() => {
-    const tabs = [...document.querySelectorAll('#tabbar .tab-btn')];
-    return {
-      sw: document.documentElement.scrollWidth, iw: window.innerWidth,
-      minTabW: Math.min(...tabs.map(b => b.getBoundingClientRect().width)),
-      labelsFit: tabs.every(b => b.scrollWidth <= b.clientWidth + 1)
-    };
-  });
-  ok(narrow.sw <= narrow.iw + 1 && narrow.minTabW >= 48 && narrow.labelsFit,
-    '360宽底栏不溢出不截断: tab宽' + narrow.minTabW.toFixed(0));
-  await shot('20-tabbar-360');
-  await page.setViewportSize({ width: 412, height: 915 });
-
-  /* ===== v1.0.4/v1.0.5：PDF 分享（精简样式+显示/隐藏工资选择） ===== */
-  await page.evaluate(() => {
-    const now = new Date(), y = now.getFullYear(), m = now.getMonth() + 1;
-    const p = n => (n < 10 ? '0' : '') + n;
-    const d = day => y + '-' + p(m) + '-' + p(day);
-    const std = price => ({ hours: 8, price, otHours: 6, otMode: 'gong', otHourPrice: Math.round(price / 6 * 100) / 100 });
-    const proj = { id: 'ptest', name: '测试', type: 'personal', createdAt: 1, workers: [], dian: std(350), bao: std(260) };
-    const proj2 = { id: 'pyinchuan', name: '银川1', type: 'personal', createdAt: 2, workers: [], dian: std(500), bao: std(260) };
-    const rec = (id, date, kind, amount, extra) =>
-      Object.assign({ id, projectId: 'ptest', date, kind, amount, worker: '', note: '', photo: '', createdAt: Number(id.slice(1)) }, extra || {});
-    const state = {
-      role: 'worker', nickname: '张三', sort: 'created', hideMoney: false,
-      calProjectId: 'ptest', lastProjectId: 'ptest', projects: [proj, proj2],
-      records: [
-        rec('r1', d(1), 'dian', 525, { workGong: 1, otHours: 3 }),
-        rec('r2', d(2), 'bao', 260, { workGong: 1, otHours: 0 }),
-        rec('r3', d(2), 'liang', 350, { name: '砌砖', qty: 10, unit: '㎡', unitPrice: 35 }),
-        rec('r4', d(2), 'jiesuan', 1000, {}),
-        rec('r5', d(3), 'jie', 500, { category: '生活费', note: '预支生活费' }),
-        rec('r6', d(now.getDate()), 'dian', 525, { workGong: 1, otHours: 3 }),
-        rec('r8', d(4), 'rest', 0, { restType: '天气不好', fromKind: 'dian', workGong: 0, otHours: 0 }),
-        { id: 'r7', projectId: 'pyinchuan', date: d(1), kind: 'dian', 

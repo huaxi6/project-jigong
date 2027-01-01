@@ -1,4 +1,7 @@
-b 顺序判方向，二级页进入右滑入、返回左滑出/左滑入。
+var currentScreen = null; /* 当前二级页描述 {type:'form'|'settings'|'new'|'flow',...} */
+var lastBackAt = 0;
+/* 页面切换滑动（v1.0.30）：单页滑入（旧页即时移除不重叠不重影），
+   底栏按 tab 顺序判方向，二级页进入右滑入、返回左滑出/左滑入。
    只动 transform/opacity，动画完自动清除不留残影；系统减弱动态效果时不播。 */
 var pendingOverlayAnim = 0, overlayExitToken = 0;
 function slideEl(el, fromX, dur) {
@@ -705,4 +708,51 @@ function buildMergedReport(showWage, keys, scope) {
 function buildCalendarReport(showWage) {
   var y = ui.calY, m = ui.calM, range = monthRange(y, m), cp = calProject();
   var opt = { range: range, projectId: cp ? cp.id : null, personalOnly: state.role !== 'leader', fillDays: true };
-  var rows = dailyRows(state.records, stat
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  return finishReport({
+    subtitle: ['项目：' + (cp ? cp.name : '全部项目'), '月份：' + y + '年' + m + '月',
+      '生成日期：' + todayStr()].join('　·　'), monthTitle: y + '年' + m + '月',
+    rows: rows, totals: t, showProject: !cp,
+    filename: sanitizeFilename((cp ? cp.name : '全部项目') + '-' + y + '年' + m + '月') + '.pdf'
+  }, showWage);
+}
+function buildStatsReport(showWage) {
+  var range = presetRange(ui.statsPreset, new Date());
+  var sp = ui.statsProjId ? projById(ui.statsProjId) : null;
+  var opt = {
+    range: range, kind: ui.statsKind || null,
+    projectType: ui.statsProjType || null, projectId: sp ? sp.id : null,
+    worker: state.role === 'leader' ? (ui.statsWorker || null) : null,
+    personalOnly: state.role !== 'leader', fillDays: false
+  };
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  var presetLab = { month: '本月', lastMonth: '上月', year: '今年', all: '全部时间' }[ui.statsPreset] || '本月';
+  var projLab = sp ? sp.name : (ui.statsProjType === 'team' ? '班组记工'
+    : ui.statsProjType === 'personal' ? '个人记工' : '全部项目');
+  var rangeLab = range ? range[0] + ' 至 ' + range[1] : '全部时间';
+  return finishReport({
+    subtitle: ['项目：' + projLab, '类型：' + (ui.statsKind ? KIND_LABEL[ui.statsKind] : '全部'),
+      '范围：' + presetLab + '（' + rangeLab + '）', '生成日期：' + todayStr()].join('　·　'),
+    rows: rows, totals: t, showProject: !sp,
+    filename: sanitizeFilename(projLab + '-' + (range ? range[0] + '至' + range[1] : '全部时间')
+      + (ui.statsKind ? '-' + KIND_LABEL[ui.statsKind] : '')) + '.pdf'
+  }, showWage);
+}
+
+/* 工人日历页 PDF：只含该工人该项目当月，头部注明项目与员工姓名，
+   文件名「项目名-员工姓名-2026年12月.pdf」 */
+function buildWorkerReportFor(showWage, projectId, name, y, m) {
+  var proj = projById(projectId);
+  var range = monthRange(y, m);
+  var opt = { range: range, projectId: projectId, worker: name, fillDays: true };
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  return finishReport({
+    subtitle: ['项目：' + (proj ? proj.name : '') + ' · ' + name, '月份：' + y + '年' + m + '月',
+      '生成日期：' + todayStr()].join('　·　'), monthTitle: y + '年' + m + '月',
+    rows: rows, totals: t, showProject: false,
+    filename: sanitizeFilename((proj ? proj.name : '项目') + '-' + name + '-' + y + '年' + m + '月') + '.pdf'
+  }, showWage);
+}

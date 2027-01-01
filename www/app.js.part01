@@ -521,7 +521,7 @@ function buildPdfFromJpegs(images) {
 
 /* ---------- GitHub 更新检查（纯函数） ---------- */
 var GITHUB_REPO = 'huaxi6/project-jigong';
-var APP_VERSION = '1.0.49'; /* v1.0.49 iPhone横屏安全区+农历+今天红休（直接 APK） */
+var APP_VERSION = '1.0.50'; /* v1.0.50 统计/项目方案一工业黑卡重构（直接 APK+IPA，不发布 GitHub Release） */
 function parseVersion(v) {
   var m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -779,7 +779,3 @@ var ui = {
 var workerCal = null; /* 工人日历页状态 {name, projectId, y, m} */
 var navStack = [];        /* 二级页栈：被当前二级页盖住的上一层 */
 var tabStack = [];        /* tab 访问历史 */
-var currentScreen = null; /* 当前二级页描述 {type:'form'|'settings'|'new'|'flow',...} */
-var lastBackAt = 0;
-/* 页面切换滑动（v1.0.30）：单页滑入（旧页即时移除不重叠不重影），
-   底栏按 ta

@@ -1221,6 +1221,142 @@
     .ind-dots { gap: 5px; }
   }
 
+
+  /* ===== 统计/项目工业黑卡（v1.0.50 方案一）：与日历/我的同款，
+     警示条+黑徽章/黑卡+硬阴影白卡+黑色分段切换，主色跟随主题，深浅色适配 ===== */
+  #page:has(.ind-stats), #page:has(.ind-projects) { background: #f3efe6; }
+  html[data-appearance="dark"] #page:has(.ind-stats),
+  html[data-appearance="dark"] #page:has(.ind-projects) { background: #141518; }
+  .ind-page-title { font-size: 30px; font-weight: 800; letter-spacing: 1px;
+    padding: 6px calc(var(--safe-right) + 18px) 4px calc(var(--safe-left) + 18px); }
+  .ind-page-title .eye-btn { font-size: 22px; vertical-align: 1px; }
+  .ind-seg { margin: 12px 16px 0; background: #fff; border: 2px solid #1b1b1d;
+    border-radius: 14px; overflow: hidden; box-shadow: 4px 4px 0 #1b1b1d; }
+  .ind-seg button { color: #7d7669; font-size: 17px; padding: 10px 0; min-height: 46px; }
+  .ind-seg button.on { background: #1b1b1d; color: #fff; font-weight: 800; }
+  .ind-seg button.on::after { display: none; }
+  /* 统计 */
+  .ind-stats .chips { background: transparent; padding: 10px 16px 0; gap: 7px; }
+  .ind-stats .chip { border-radius: 12px; font-size: 14.5px; font-weight: 600;
+    color: var(--primary-dark); padding: 10px 9px; min-height: 42px; white-space: nowrap; }
+  .ind-stats .wrap { padding: 12px 16px 20px; }
+  .ind-stat-black { background: #1b1b1d; color: #fff; border-radius: 22px;
+    padding: 16px 20px; margin-bottom: 12px; box-shadow: 0 14px 30px rgba(27,27,29,.28); }
+  .ind-stat-black .t { font-size: 19px; font-weight: 800; margin-bottom: 12px; }
+  .ind-stat-black .sum-box { background: transparent; padding: 0; gap: 14px; }
+  .ind-stat-black .sum-box > div { flex: 1; min-width: 0; }
+  .ind-stat-black .sum-box .lab { color: #b8b0a0; font-size: 15px; }
+  .ind-stat-black .sum-box .val { color: var(--primary-light); font-size: 36px;
+    font-weight: 900; margin-top: 4px; line-height: 1.15; }
+  .ind-stat-black .sum-box .val.orange { color: #ff8a00; }
+  .ind-stat-detail, .ind-proj-stat-card { background: #fff; border: 2px solid #1b1b1d;
+    border-radius: 20px; box-shadow: 5px 5px 0 #1b1b1d; padding: 2px 18px; margin-bottom: 14px; }
+  .ind-stats .stat-row { border-bottom: 1px dashed #d8d2c6; padding: 9.5px 0; }
+  .ind-stats .stat-row:last-child { border-bottom: none; }
+  .ind-stats .stat-row .nm { font-size: 19px; font-weight: 700; }
+  .ind-stats .stat-row .money { font-size: 20px; font-weight: 800; }
+  .ind-stats .stat-row .desc { color: #8a8378; font-size: 14px; }
+  .ind-stats .stat-row .chev { display: none; }
+  .ind-stats .flow-link { background: #1b1b1d; color: #fff; border-radius: 16px;
+    padding: 16px; font-size: 17px; font-weight: 800; min-height: 56px;
+    box-shadow: 0 10px 22px rgba(27,27,29,.25); }
+  .ind-stats .flow-link:active { transform: scale(.985); }
+  .ind-proj-stat-card { padding: 16px 18px 6px; }
+  .ind-proj-stat-card .pst { font-size: 18px; font-weight: 800; }
+  .ind-proj-stat-card .sum-box { background: #1b1b1d; border-radius: 16px;
+    padding: 14px 16px; margin: 12px 0 4px; gap: 14px; }
+  .ind-proj-stat-card .sum-box > div { flex: 1; min-width: 0; }
+  .ind-proj-stat-card .sum-box .lab { color: #b8b0a0; font-size: 14px; }
+  .ind-proj-stat-card .sum-box .val { color: var(--primary-light); font-size: 28px;
+    font-weight: 900; margin-top: 3px; }
+  .ind-proj-stat-card .sum-box .val.orange { color: #ff8a00; }
+  /* 项目（工人）+ 班组总览 */
+  .ind-id-row { display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 10px; padding: 14px calc(var(--safe-right) + 18px) 2px calc(var(--safe-left) + 18px); }
+  .ind-id-row .role-switch .swap { display: none; }
+  .ind-id-row .role-switch .r1 { font-size: 19px; font-weight: 800; }
+  .ind-id-row .role-switch .r2 { font-size: 14px; margin-top: 2px; display: inline-block; }
+  .ind-id-row .link-btn { font-weight: 800; font-size: 17px; padding-top: 4px; white-space: nowrap; }
+  .ind-proj-meta { display: flex; justify-content: space-between; align-items: center;
+    padding: 14px 18px 4px; font-size: 15px; color: #3c3833; }
+  .ind-proj-meta .link-btn { font-weight: 700; }
+  .ind-projects .wrap { padding: 12px 16px 20px; }
+  .ind-projects .card { background: #fff; border: 2px solid #1b1b1d; border-radius: 22px;
+    box-shadow: 6px 6px 0 #1b1b1d; padding: 20px; margin-bottom: 18px; }
+  .ind-projects .proj-name { font-size: 26px; font-weight: 800; }
+  .ind-projects .proj-type { color: #7d7669; margin-top: 6px; }
+  .ind-projects .proj-actions { border-top: none; padding-top: 16px; }
+  .ind-projects .proj-actions .set, .ind-projects .proj-actions button { white-space: nowrap; }
+  .ind-projects .proj-actions .set { color: #55504a; }
+  .ind-projects .proj-actions .btn-outline { border: 2px solid var(--primary);
+    border-radius: 14px; font-weight: 700; }
+  .ind-projects .proj-actions .btn-primary { border-radius: 14px; font-weight: 700; }
+  .ind-projects .empty { color: #8a8378; }
+  /* 班组总览同款工业风 */
+  .ind-team .team-card { background: #1b1b1d; border-radius: 22px;
+    box-shadow: 0 14px 30px rgba(27,27,29,.28); }
+  .ind-team .team-card .lab { color: #d8d2c6; }
+  .ind-team .team-card .amt { color: var(--primary-light); }
+  .ind-team .team-stats { border-top-color: rgba(255,255,255,.22); }
+  .ind-team .team-stats .v { color: var(--primary-light); }
+  .ind-team .team-stats .k { color: #b8b0a0; opacity: 1; }
+  .ind-team .team-sec-head .t { font-size: 20px; font-weight: 800; }
+  .ind-team .worker-card { border: 2px solid #1b1b1d; border-radius: 20px;
+    box-shadow: 5px 5px 0 #1b1b1d; margin-bottom: 14px; }
+  .ind-team .search-box { border: 2px solid #1b1b1d; border-radius: 14px;
+    box-shadow: 4px 4px 0 #1b1b1d; }
+  .ind-team .batch-pdf-btn { border: 2px solid #1b1b1d; color: #1b1b1d; font-weight: 800; }
+  .ind-team .card.empty { box-shadow: 5px 5px 0 #1b1b1d; }
+  /* 深色适配 */
+  html[data-appearance="dark"] .ind-page-title { color: #eceff3; }
+  html[data-appearance="dark"] .ind-seg { background: #202126; border-color: #44484f;
+    box-shadow: 4px 4px 0 #000; }
+  html[data-appearance="dark"] .ind-seg button { color: #9aa3ad; }
+  html[data-appearance="dark"] .ind-seg button.on { background: var(--primary); color: #fff; }
+  html[data-appearance="dark"] .ind-stats .chips { background: transparent; }
+  html[data-appearance="dark"] .ind-stats .chip { color: var(--primary-light); }
+  html[data-appearance="dark"] .ind-stat-black { background: #222327;
+    box-shadow: 0 14px 30px rgba(0,0,0,.5), inset 0 0 0 1px #34363c; }
+  html[data-appearance="dark"] .ind-stat-detail,
+  html[data-appearance="dark"] .ind-proj-stat-card,
+  html[data-appearance="dark"] .ind-projects .card,
+  html[data-appearance="dark"] .ind-team .worker-card { background: #202126;
+    border-color: #44484f; box-shadow: 5px 5px 0 #000; }
+  html[data-appearance="dark"] .ind-projects .card { box-shadow: 6px 6px 0 #000; }
+  html[data-appearance="dark"] .ind-stats .stat-row { border-bottom-color: #3a3b42; }
+  html[data-appearance="dark"] .ind-stats .stat-row .desc { color: #9aa3ad; }
+  html[data-appearance="dark"] .ind-stats .flow-link { background: var(--primary); }
+  html[data-appearance="dark"] .ind-stat-black .sum-box { background: transparent; }
+  html[data-appearance="dark"] .ind-proj-stat-card .sum-box { background: #141518; }
+  html[data-appearance="dark"] .ind-proj-meta { color: #c7cdd6; }
+  html[data-appearance="dark"] .ind-projects .proj-actions .set { color: #9aa3ad; }
+  html[data-appearance="dark"] .ind-team .team-card { background: #222327;
+    box-shadow: 0 14px 30px rgba(0,0,0,.5), inset 0 0 0 1px #34363c; }
+  html[data-appearance="dark"] .ind-team .search-box { border-color: #44484f;
+    box-shadow: 4px 4px 0 #000; }
+  html[data-appearance="dark"] .ind-team .batch-pdf-btn { border-color: #44484f; color: #eceff3; }
+  html[data-appearance="dark"] .ind-team .card.empty { box-shadow: 5px 5px 0 #000; }
+  @media (max-width: 380px) {
+    .ind-page-title { font-size: 26px; }
+    .ind-seg button { font-size: 16px; }
+    .ind-stats .chip { font-size: 14px; padding: 9px 10px; }
+    .ind-stat-black .sum-box .val { font-size: 30px; }
+    .ind-projects .card { padding: 16px; }
+    .ind-projects .proj-name { font-size: 22px; }
+    .ind-projects .proj-actions { gap: 8px; }
+    .ind-projects .proj-actions .btn-outline,
+    .ind-projects .proj-actions .btn-primary { padding: 10px 12px; font-size: 15px; }
+    .ind-projects .proj-actions .set { font-size: 15px; }
+    .ind-id-row .role-switch .r1 { font-size: 17px; }
+    .ind-id-row .link-btn { font-size: 16px; }
+  }
+  @media (max-width: 340px) {
+    .ind-stats .stat-row .nm { font-size: 17px; }
+    .ind-stats .stat-row .money { font-size: 18px; }
+    .ind-stats .stat-row .desc { font-size: 13px; }
+    .ind-proj-meta { font-size: 14px; }
+  }
+
   /* ===== 用户须知（v1.0.39 方案三浅色简洁卡片） ===== */
   #notice-gate { position: fixed; inset: 0; z-index: 60; background: #eef2f7; }
   #notice-gate .ng-scroll { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch;

@@ -1,19 +1,3 @@
- + '<div class="cal-days">' + cells + '</div></div></div>';
-}
-
-/* ---------- 统计页 ---------- */
-function statsRangeLabel() {
-  var r = presetRange(ui.statsPreset, new Date());
-  if (!r) return '全部时间';
-  function f(s) { return s.slice(2, 4) + '.' + s.slice(5, 7) + '.' + s.slice(8, 10); }
-  return f(r[0]) + ' 至 ' + f(r[1]);
-}
-function currentStats() {
-  return summarize(state.records, state.projects, {
-    range: presetRange(ui.statsPreset, new Date()),
-    kind: ui.statsKind || null, projectType: ui.statsProjType || null,
-    projectId: (ui.statsProjId && projById(ui.statsProjId)) ? ui.statsProjId : null,
-    worker: state.role === 'leader' ? (ui.statsWorker || null) : null,
     personalOnly: state.role !== 'leader'
   });
 }
@@ -23,9 +7,11 @@ function viewStats() {
   var statsProj = ui.statsProjId ? projById(ui.statsProjId) : null;
   var projLab = statsProj ? statsProj.name
     : ui.statsProjType === 'personal' ? '个人记工' : ui.statsProjType === 'team' ? '班组记工' : '项目类型';
-  var head = '<div class="page-head">'
-    + '<div class="export-row"><button class="share-btn" data-act="share-stats" aria-label="导出 PDF"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></span>导出 PDF</button></div>'
-    + '<div class="stats-title-row">统计 <button class="eye-btn" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div></div>'
+  var head = '<div class="ind-stats">'
+    + '<div class="page-head ind-head"><div class="hazard" aria-hidden="true"></div>'
+    + '<div class="export-row ind-row"><span class="ind-badge">项目记工</span>'
+    + '<button class="share-btn" data-act="share-stats" aria-label="导出 PDF"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></span>导出 PDF</button></div>'
+    + '<div class="ind-page-title">统计 <button class="eye-btn" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div></div>'
     + '<div class="chips">'
     +   '<button class="chip" data-act="stats-range">' + statsRangeLabel() + ' ▾</button>'
     +   '<button class="chip" data-act="stats-kind">' + kindLab + ' ▾</button>'
@@ -33,7 +19,7 @@ function viewStats() {
     +   (state.role === 'leader'
       ? '<button class="chip" data-act="stats-worker">' + (ui.statsWorker ? esc(ui.statsWorker) : '全部工人') + ' ▾</button>' : '')
     + '</div>'
-    + '<div class="tabs dark">'
+    + '<div class="tabs ind-seg">'
     +   '<button data-act="stats-view" data-v="total" class="' + (ui.statsView === 'total' ? 'on' : '') + '">总计</button>'
     +   '<button data-act="stats-view" data-v="project" class="' + (ui.statsView === 'project' ? 'on' : '') + '">按项目</button>'
     + '</div>';
@@ -43,16 +29,16 @@ function viewStats() {
     });
     var cards = cardList.map(function (p) {
       var b = s.byProject[p.id] || { wage: 0, jie: 0, jiesuan: 0, gong: 0, ot: 0, liangCount: 0, unsettled: 0 };
-      return '<div class="card"><div style="font-size:18px;font-weight:700">' + esc(p.name)
+      return '<div class="ind-proj-stat-card"><div class="pst">' + esc(p.name)
         + ' <span class="gray" style="font-size:13px;font-weight:400">' + (p.type === 'team' ? '班组记工' : '个人记工') + '</span></div>'
-        + '<div class="sum-box" style="margin-top:12px"><div><div class="lab">工钱 (元)</div><div class="val blue">' + money(b.wage) + '</div></div>'
+        + '<div class="sum-box"><div><div class="lab">工钱 (元)</div><div class="val">' + money(b.wage) + '</div></div>'
         + '<div><div class="lab">未结算 (元)</div><div class="val orange">' + money(b.unsettled) + '</div></div></div>'
         + statRow('上班/加班', null, '上班' + fmtNum(b.gong) + '个工 ｜ 加班' + fmtNum(b.ot) + '小时', 'flow-project', p.id)
         + statRow('借支', b.jie, '', 'flow-project', p.id, true)
-        + statRow('结算', b.jiesuan, '', 'flow-project', p.id, true)
+        + statRow('结算', b.jiesuan, '', 'flow-project', p.id)
         + '</div>';
     }).join('');
-    return head + '<div class="wrap">' + (cards || '<div class="empty">还没有项目</div>') + '</div>';
+    return head + '<div class="wrap">' + (cards || '<div class="empty">还没有项目</div>') + '</div></div>';
   }
   function row(kind, amount, desc, green) {
     return '<button class="stat-row" data-act="flow-kind" data-kind="' + kind + '">'
@@ -60,20 +46,22 @@ function viewStats() {
       + '<span class="rt"><span class="money ' + (green ? 'green' : 'blue') + '">¥' + money(amount) + '</span>'
       + '<div class="desc">' + desc + '</div></span><span class="chev">›</span></button>';
   }
-  return head + '<div class="wrap"><div class="card">'
-    + '<div style="font-size:19px;font-weight:700;margin-bottom:14px">'
+  return head + '<div class="wrap"><div class="ind-stat-black">'
+    + '<div class="t">'
     +   (statsProj ? esc(statsProj.name) : '全部项目')
     +   (state.role === 'leader' && ui.statsWorker ? ' · ' + esc(ui.statsWorker) : '') + '</div>'
     + '<div class="sum-box"><div><div class="lab">' + (ui.statsPreset === 'month' ? '本月工钱' : '工钱') + ' (元)</div>'
-    +   '<div class="val blue">' + money(s.wage) + '</div></div>'
-    +   '<div><div class="lab">未结算 (元) <span class="gray" data-act="unsettled-info">ⓘ</span></div>'
-    +   '<div class="val orange">' + money(s.unsettled) + '</div></div></div>'
+    +   '<div class="val">' + money(s.wage) + '</div></div>'
+    +   '<div><div class="lab">未结算 (元) <span data-act="unsettled-info">ⓘ</span></div>'
+    +   '<div class="val orange">' + money(s.unsettled) + '</div></div></div></div>'
+    + '<div class="ind-stat-detail">'
     + row('dian', s.dian.amount, '上班' + fmtNum(s.dian.gong) + '个工 ｜ 加班' + fmtNum(s.dian.ot) + '小时')
     + row('bao', s.bao.amount, '上班' + fmtNum(s.bao.gong) + '个工 ｜ 加班' + fmtNum(s.bao.ot) + '小时')
     + row('liang', s.liang.amount, s.liang.count + '笔')
     + row('jie', s.jie.amount, s.jie.count + '笔', true)
-    + row('jiesuan', s.jiesuan.amount, s.jiesuan.count + '笔', true)
-    + '<button class="flow-link" data-act="flow-all">查看详细流水</button>'
+    + row('jiesuan', s.jiesuan.amount, s.jiesuan.count + '笔')
+    + '</div>'
+    + '<button class="flow-link" data-act="flow-all">查看详细流水 ›</button>'
     + '</div></div>';
 }
 function statRow(name, amount, desc, act, pid, green) {
@@ -109,22 +97,23 @@ function viewProjects() {
     ? state.projects.filter(function (p) { return p.type === 'team'; })
     : state.projects;
   var cards = sortedProjects(list).map(projectCardHtml).join('');
-  return '<div class="topbar">'
-    + '<div class="side" style="min-width:118px"><button class="role-switch" data-act="toggle-role">'
-    +   '<span class="swap">⇄</span><span><span class="r1">' + (leader ? '我是班组长' : '我是工人') + '</span><br>'
-    +   '<span class="r2">' + (leader ? '点击切换为工人' : '点击切换为班组长') + '</span></span></button></div>'
-    + '<div class="title">项目管理</div>'
-    + '<div class="side right"><button class="link-btn" data-act="new-project">新建项目</button></div></div>'
-    + '<div class="tabs">'
+  return '<div class="ind-projects">'
+    + '<div class="page-head ind-head"><div class="hazard" aria-hidden="true"></div>'
+    + '<div class="ind-id-row"><button class="role-switch" data-act="toggle-role">'
+    +   '<span><span class="r1">⇄ ' + (leader ? '我是班组长' : '我是工人') + '</span><br>'
+    +   '<span class="r2">' + (leader ? '点击切换为工人' : '点击切换为班组长') + '</span></span></button>'
+    + '<button class="link-btn" data-act="new-project">新建项目</button></div>'
+    + '<div class="ind-page-title">项目管理</div></div>'
+    + '<div class="tabs ind-seg">'
     +   '<button data-act="proj-tab" data-v="mine" class="' + (ui.projTab === 'mine' ? 'on' : '') + '">我创建的</button>'
     +   '<button data-act="proj-tab" data-v="team" class="' + (ui.projTab === 'team' ? 'on' : '') + '">参与的班组</button>'
     + '</div>'
-    + '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px 2px">'
-    +   '<span style="font-size:15.5px">最多可创建' + MAX_PROJECTS + '个项目（已建' + state.projects.length + '个）</span>'
+    + '<div class="ind-proj-meta">'
+    +   '<span>最多可创建' + MAX_PROJECTS + '个项目（已建' + state.projects.length + '个）</span>'
     +   '<button class="link-btn" data-act="sort-menu">排序</button></div>'
     + '<div class="wrap">' + (cards || '<div class="empty">' + (ui.projTab === 'team'
         ? '还没有班组项目<br>点右上「新建项目」，类型选「班组记工」即可添加工人名单'
-        : '还没有项目，点右上「新建项目」') + '</div>') + '</div>';
+        : '还没有项目，点右上「新建项目」') + '</div>') + '</div></div>';
 }
 
 /* ---------- 班组总览（v1.0.16 方案一，班组长模式项目页） ---------- */
@@ -182,12 +171,13 @@ function viewTeamOverview() {
   var t = ov.totals;
   var cards = teamWorkerCardsHtml(ov, teamSearchQ);
   var projCards = sortedProjects(state.projects).map(projectCardHtml).join('');
-  return '<div class="topbar">'
-    + '<div class="side" style="min-width:118px"><button class="role-switch" data-act="toggle-role">'
-    +   '<span class="swap">⇄</span><span><span class="r1">我是班组长</span><br>'
-    +   '<span class="r2">点击切换为工人</span></span></button></div>'
-    + '<div class="title">班组管理</div>'
-    + '<div class="side right"><button class="link-btn" data-act="new-project">新建项目</button></div></div>'
+  return '<div class="ind-projects ind-team">'
+    + '<div class="page-head ind-head"><div class="hazard" aria-hidden="true"></div>'
+    + '<div class="ind-id-row"><button class="role-switch" data-act="toggle-role">'
+    +   '<span><span class="r1">⇄ 我是班组长</span><br>'
+    +   '<span class="r2">点击切换为工人</span></span></button>'
+    + '<button class="link-btn" data-act="new-project">新建项目</button></div>'
+    + '<div class="ind-page-title">班组管理</div></div>'
     + '<div class="wrap">'
     + '<div class="team-card"><div class="lab">' + (now.getMonth() + 1) + '月班组总工钱 '
     +   '<button class="eye-btn" style="color:#fff" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div>'
@@ -215,7 +205,7 @@ function viewTeamOverview() {
     + '<div class="team-sec-head"><span class="t">班组项目</span>'
     +   '<button class="link-btn" data-act="new-project">＋ 新建项目</button></div>'
     + (projCards || '<div class="empty">还没有项目，点「新建项目」</div>')
-    + '</div>';
+    + '</div></div>';
 }
 /* 工人日历页（v1.0.17，v1.0.19 去掉右上角分享）：班组总览点工人卡「记工」打开，二级页。
    顶部只留月份切换，其下显示「项目名 · 员工姓名」+班组徽标，单人 PDF 走批量生成勾选一人，
@@ -627,23 +617,3 @@ function saveBatch(mode) { /* mode: 'skip' | 'overwrite' */
    日期=日历网格+昨天/今天/明天，项目=列表勾选，月份=年份切换+12月网格
    （未来月份置灰）。抽屉盖在批量页上，返回/点遮罩先回批量页逐层退，
    已勾工人与搜索词都保留（collect 后再开）。 */
-var batchPicker = null; /* {kind:'date'|'project'|'month', from:'batch'|'bpdf', viewY, viewM, selY, selM} */
-function bpReturn() {
-  var from = batchPicker && batchPicker.from;
-  batchPicker = null;
-  if (from === 'bpdf') renderBatchPdfSheet(); else renderBatchSheet();
-}
-function bpStarsHtml() {
-  var pts = [[6,12,2],[14,64,1.6],[22,26,1.4],[31,82,2],[43,10,1.5],[55,58,1.3],
-    [64,20,2],[73,76,1.5],[82,34,1.4],[90,62,2],[95,14,1.6],[48,88,1.4]];
-  return '<div class="bp-stars" aria-hidden="true">' + pts.map(function (p, i) {
-    return '<i style="left:' + p[0] + '%;top:' + p[1] + '%;width:' + p[2] + 'px;height:' + p[2]
-      + 'px;animation-delay:' + (i * 0.37).toFixed(2) + 's"></i>';
-  }).join('') + '<span class="bp-moon"></span></div>';
-}
-function bpHead(title, chip) {
-  return '<div class="bp-grab"></div><div class="bp-head"><div class="bp-title">' + esc(title) + '</div>'
-    + (chip ? '<span class="bp-chip">' + esc(chip) + '</span>' : '') + '</div>';
-}
-function bpWrap(inner) {
-  return '<div class="bp-wrap">' + bpStars
