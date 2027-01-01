@@ -437,7 +437,7 @@ eq(L.parseGithubRelease({ tag_name: 'nightly' }, 'android'), null, '非版本tag
 
 /* v1.0.23 全新安装预置项目名 + 老数据不改名 */
 eq(L.DEFAULT_PROJECT_NAME, '未命名', '全新安装预置项目名为未命名');
-eq(L.APP_VERSION, '1.0.48', '版本号1.0.48');
+eq(L.APP_VERSION, '1.0.49', '版本号1.0.49');
 const oldState = { role: 'leader', projects: [
     { id: 'a', name: '银川1', type: 'team', workers: ['张师傅'] },
     { id: 'b', name: '银川1', type: 'personal', workers: [] }],
@@ -492,7 +492,7 @@ eq(L.clearCustomBackupForIos(bkIosOld, true), false, 'iOS无自定义位置时�
 const bkAndroidKeep = { backupDirPath: '/storage/emulated/0/Tencent/记工', backupFileUri: 'content://doc/1' };
 eq(L.clearCustomBackupForIos(bkAndroidKeep, false), false, '安卓不清自定义位置');
 eq(bkAndroidKeep.backupDirPath, '/storage/emulated/0/Tencent/记工', '安卓任意位置保留');
-eq(L.APP_VERSION, '1.0.48', '版本号1.0.48');
+eq(L.APP_VERSION, '1.0.49', '版本号1.0.49');
 eq(L.fmtBytes(153213), '150 KB', '下载大小格式化KB');
 eq(L.fmtBytes(1048576), '1 MB', '下载大小格式化MB');
 eq(L.parseGithubRelease({ tag_name: 'v1.0.26', assets: [{ name: 'a.apk', browser_download_url: 'https://x/a', size: 153213 }] }, 'android').size, 153213, '更新资产带大小');
@@ -588,3 +588,10 @@ eq(L.isFutureDate('2027-01-01', '2027-01-01'), false, '今天不拦');
 eq(L.isFutureDate('2026-12-31', '2027-01-01'), false, '过去不拦');
 eq(L.isFutureDate('2027-02-01', '2027-01-31'), true, '跨月未来拦');
 console.log(`v1.0.43 未来日期断言通过，累计 ${n} 条`);
+/* v1.0.49 iOS农历中文数字解析 */
+eq(L.parseLunarDayText('廿四'), 24, 'iOS农历廿四解析24');
+eq(L.parseLunarDayText('初一'), 1, 'iOS农历初一解析1');
+eq(L.parseLunarDayText('三十'), 30, 'iOS农历三十解析30');
+eq(L.parseLunarDayText('24'), 24, '安卓农历数字串解析24');
+eq(L.parseLunarDayText('二十四日'), 24, '农历二十四日解析24');
+console.log(`v1.0.49 农历断言通过，累计 ${n} 条`);

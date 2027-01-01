@@ -112,7 +112,7 @@ amount: 500, workGong: 1, otHours: 0, worker: '', note: '', photo: '', createdAt
   ok(indScroll.pos === 'sticky' && indScroll.bg === 'rgb(243, 239, 230)' && indScroll.top === 0,
     'v1.0.47 日历下滑顶栏不透明不遮挡: ' + JSON.stringify(indScroll));
   await shot('94-calendar-scroll');
-  /* v1.0.48: 412宽进入页面不滑动，最后一行日期须完整在底栏上方（小米13Ultra遮挡回归） */
+  /* v1.0.49: 412宽进入页面不滑动，最后一行日期须完整在底栏上方（小米13Ultra遮挡回归） */
   const calInitial = await page.evaluate(() => {
     const p = document.getElementById('page'); p.scrollTop = 0;
     const grid = document.querySelector('.ind-cal .cal-grid').getBoundingClientRect();
@@ -124,9 +124,9 @@ amount: 500, workGong: 1, otHours: 0, worker: '', note: '', photo: '', createdAt
   });
   ok(calInitial.iw === 412 && calInitial.scrollTop === 0
     && calInitial.lastBottom < calInitial.tabTop && calInitial.gap >= 24,
-    'v1.0.48 412日历初始不滑动最后一行日期不被底栏遮挡: ' + JSON.stringify(calInitial));
+    'v1.0.49 412日历初始不滑动最后一行日期不被底栏遮挡: ' + JSON.stringify(calInitial));
   await shot('95-calendar-initial');
-  /* v1.0.48: 412宽滚动到底，最后一行日期须完整在底栏上方 */
+  /* v1.0.49: 412宽滚动到底，最后一行日期须完整在底栏上方 */
   const calBottom = await page.evaluate(() => {
     const p = document.getElementById('page');
     p.scrollTop = p.scrollHeight;
@@ -140,7 +140,7 @@ amount: 500, workGong: 1, otHours: 0, worker: '', note: '', photo: '', createdAt
   });
   ok(calBottom.iw === 412 && calBottom.scrollTop >= calBottom.maxScroll - 1
     && calBottom.lastBottom < calBottom.tabTop && calBottom.gap >= 48,
-    'v1.0.48 412日历滚动到底最后一行日期不被底栏遮挡: ' + JSON.stringify(calBottom));
+    'v1.0.49 412日历滚动到底最后一行日期不被底栏遮挡: ' + JSON.stringify(calBottom));
   await shot('96-calendar-bottom');
   await page.evaluate(() => { document.getElementById('page').scrollTop = 0; });
   await page.waitForTimeout(250);

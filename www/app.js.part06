@@ -1,4 +1,22 @@
-orker, p);
+'rest'; r.fromKind = form.kind; r.restType = form.restType || '正常休息';
+      r.workGong = 0; r.workHours = 0; r.otHours = 0; r.amount = 0;
+    } else {
+      r.kind = form.kind; r.workGong = calc.gong; r.workChoice = form.workChoice;
+      r.halfType = form.workChoice === 'half' ? form.halfType : '';
+      r.workHours = form.workChoice === 'hours' ? num(form.workHoursVal)
+        : round2(calc.gong * p[form.kind].hours);
+      r.otChoice = form.otChoice; r.otGong = calc.otGong;
+      r.otHours = calc.otHours; r.stdPrice = p[form.kind].price;
+    }
+    return r;
+  }
+  if (form.editId) {
+    var idx = state.records.findIndex(function (r) { return r.id === form.editId; });
+    if (idx >= 0) { var nr = build(form.dates[0]); nr.id = form.editId; nr.createdAt = state.records[idx].createdAt; state.records[idx] = nr; }
+    save(); toast('已保存'); popOverlay();
+    return;
+  }
+  if (form.worker && state.role === 'leader') ensureWorker(form.worker, p);
   form.dates.forEach(function (d) { state.records.push(build(d)); });
   state.lastProjectId = p.id;
   save(); vibrate();
@@ -692,21 +710,4 @@ document.addEventListener('click', function (ev) {
     case 'form-save-again': saveForm(true); break;
     case 'form-delete-record':
       confirmSheet('删除记录', '确定删除这条记录？不能恢复。', '删除', function () {
-        state.records = state.records.filter(function (r) { return r.id !== form.editId; });
-        save(); closeSheet(); popOverlay(); toast('已删除');
-      }, true);
-      break;
-
-    /* 班组总览 / 工人管理 / 批量记工 */
-    case 'team-worker-detail': openWorkerTable(el.dataset.name, ''); break;
-    case 'worker-table-kind': openWorkerTable(el.dataset.name, v, true); break;
-    case 'team-worker-record': openWorkerCalendar(el.dataset.name); break;
-    case 'wcal-prev':
-      workerCal.m--; if (workerCal.m < 1) { workerCal.m = 12; workerCal.y--; }
-      currentScreen = { type: 'worker-cal', name: workerCal.name, projectId: workerCal.projectId, y: workerCal.y, m: workerCal.m };
-      renderWorkerCalendar(); break;
-    case 'wcal-next': {
-      var wt = new Date();
-      if (workerCal.y === wt.getFullYear() && workerCal.m === wt.getMonth() + 1) break;
-      workerCal.m++; if (workerCal.m > 12) { workerCal.m = 1; workerCal.y++; }
-      cu
+        st

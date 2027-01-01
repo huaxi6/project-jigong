@@ -521,7 +521,7 @@ function buildPdfFromJpegs(images) {
 
 /* ---------- GitHub 更新检查（纯函数） ---------- */
 var GITHUB_REPO = 'huaxi6/project-jigong';
-var APP_VERSION = '1.0.48'; /* v1.0.48 日历底部日期遮挡修复（直接 APK） */
+var APP_VERSION = '1.0.49'; /* v1.0.49 iPhone横屏安全区+农历+今天红休（直接 APK） */
 function parseVersion(v) {
   var m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -675,6 +675,21 @@ function normalizeState(s) {
   return s;
 }
 
+/* v1.0.49 农历日解析: iOS Intl zh中文历 day 返回「廿四/初一」中文数字,
+   旧 parseInt 得 NaN 致 iPhone 日历只显示单日期无农历; 安卓返回数字串同样兼容 */
+function parseLunarDayText(str) {
+  var t = String(str == null ? '' : str).trim().replace(/日$/, '');
+  var n = parseInt(t, 10);
+  if (n >= 1 && n <= 30) return n;
+  var days = ['', '初一','初二','初三','初四','初五','初六','初七','初八','初九','初十',
+    '十一','十二','十三','十四','十五','十六','十七','十八','十九','二十',
+    '廿一','廿二','廿三','廿四','廿五','廿六','廿七','廿八','廿九','三十'];
+  var i = days.indexOf(t);
+  if (i > 0) return i;
+  var alt = { '二十一':21,'二十二':22,'二十三':23,'二十四':24,'二十五':25,'二十六':26,'二十七':27,'二十八':28,'二十九':29,'卅一':31 };
+  return alt[t] || 0;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     MAX_PROJECTS: MAX_PROJECTS, KIND_LABEL: KIND_LABEL, JIE_CATS: JIE_CATS, REST_TYPES: REST_TYPES,
@@ -700,7 +715,7 @@ if (typeof module !== 'undefined' && module.exports) {
     pickReleaseAsset: pickReleaseAsset, parseGithubRelease: parseGithubRelease,
     shouldPromptUpdate: shouldPromptUpdate, fmtBytes: fmtBytes,
     parseChangelogItems: parseChangelogItems, parseChangelogHistory: parseChangelogHistory,
-    currentChangelogGroups: currentChangelogGroups, isFutureDate: isFutureDate
+    currentChangelogGroups: currentChangelogGroups, isFutureDate: isFutureDate, parseLunarDayText: parseLunarDayText
   };
 }
 
@@ -767,23 +782,4 @@ var tabStack = [];        /* tab 访问历史 */
 var currentScreen = null; /* 当前二级页描述 {type:'form'|'settings'|'new'|'flow',...} */
 var lastBackAt = 0;
 /* 页面切换滑动（v1.0.30）：单页滑入（旧页即时移除不重叠不重影），
-   底栏按 tab 顺序判方向，二级页进入右滑入、返回左滑出/左滑入。
-   只动 transform/opacity，动画完自动清除不留残影；系统减弱动态效果时不播。 */
-var pendingOverlayAnim = 0, overlayExitToken = 0;
-function slideEl(el, fromX, dur) {
-  if (!el || !el.animate) return null;
-  try {
-    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
-    if (el.getAnimations) el.getAnimations().forEach(function (a) { a.cancel(); });
-    return el.animate(
-      [{ transform: 'translateX(' + fromX + 'px)', opacity: 0.35 },
-       { transform: 'translateX(0)', opacity: 1 }],
-      { duration: dur || 280, easing: 'cubic-bezier(.32,.72,.24,1)' });
-  } catch (e) { return null; }
-}
-function animateOverlayIfPending() {
-  if (!pendingOverlayAnim) return;
-  var d = pendingOverlayAnim; pendingOverlayAnim = 0;
-  var ov = $('#overlay');
-  ov.style.display = ''; ov.style.pointerEvents = '';
-  
+   底栏按 ta

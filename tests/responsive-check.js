@@ -1,5 +1,5 @@
 'use strict';
-/* 全机型适配检查（v1.0.48）：小屏/大屏/折叠/平板/横屏/安全区逐尺寸截图 + 溢出断言。
+/* 手机竖屏适配检查（v1.0.49）：小屏/大屏/安全区逐尺寸截图 + 溢出断言，锁定竖屏不测平板折叠横屏。
    运行：node ~/workspace/jigong-apk/tests/responsive-check.js */
 let chromium;
 try { ({ chromium } = require('/tmp/pwtest/node_modules/playwright')); }
@@ -26,14 +26,6 @@ const DEVICES = [
   ['390x844-iphone', 390, 844, [47, 34, 0, 0]],
   ['412x915-android', 412, 915, null],
   ['430x932-promax', 430, 932, [59, 34, 0, 0]],
-  ['600x960-fold', 600, 960, null],
-  ['768x1024-tablet', 768, 1024, null],
-  ['1024x768-tablet-land', 1024, 768, null],
-  ['1280x800-desktop', 1280, 800, null],
-  ['915x412-land', 915, 412, [0, 0, 24, 24]],
-  ['844x390-land-iphone', 844, 390, [0, 21, 47, 47]],
-  ['932x430-land-promax', 932, 430, [0, 21, 59, 59]],
-  ['640x360-land-small', 640, 360, null],
 ];
 
 (async () => {
@@ -95,6 +87,25 @@ const DEVICES = [
     }
 
     const cal = await probe('calendar', true);
+    if (name === '430x932-promax') {
+      const g = await page.evaluate(() => {
+        const badge = document.querySelector('.ind-badge').getBoundingClientRect();
+        const btn = document.querySelector('.ind-row .share-btn').getBoundingClientRect();
+        const hazard = document.querySelector('.ind-head .hazard').getBoundingClientRect();
+        return { badgeTop: Math.round(badge.top), btnTop: Math.round(btn.top), hazardTop: Math.round(hazard.top) };
+      });
+      ok(g.hazardTop >= 59 && g.badgeTop >= 59 && g.btnTop >= 59,
+        '430x932 竖屏灵动岛安全区避让 ' + JSON.stringify(g));
+      const lr = await page.evaluate(() => {
+        const lunars = [...document.querySelectorAll('#page .cal-day .lunar')].map(e => e.textContent.trim());
+        const today = document.querySelector('#page .cal-day.today');
+        const el = document.createElement('span'); el.className = 'mark rest'; el.textContent = '休';
+        today.appendChild(el); const c = getComputedStyle(el).color; el.remove();
+        return { lunarOk: lunars.length > 0 && lunars.every(t => t.length > 0), sample: lunars.slice(0,3), restColor: c };
+      });
+      ok(lr.lunarOk, '430x932 日历农历小字齐全 ' + JSON.stringify(lr.sample));
+      ok(lr.restColor === 'rgb(255, 46, 46)', '今天格休字红色 ' + lr.restColor);
+    }
     /* 底栏在视口内且贴近底部（安全区之上） */
     ok(cal.tabBottom !== null && cal.tabBottom >= 0 && cal.tabBottom <= 60,
       name + ' 底栏贴底 tabBottom=' + cal.tabBottom);

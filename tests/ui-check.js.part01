@@ -234,7 +234,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(200);
   const mine = await text('#page');
-  ok(mine.includes('检查更新') && mine.includes('备份设置') && !mine.includes('导出备份') && mine.includes('v1.0.48') && mine.includes('用户须知'), '我的页五项合并为备份设置入口+版本');
+  ok(mine.includes('检查更新') && mine.includes('备份设置') && !mine.includes('导出备份') && mine.includes('v1.0.49') && mine.includes('用户须知'), '我的页五项合并为备份设置入口+版本');
   await shot('10-mine');
 
   /* v1.0.39 我的页用户须知入口：全文二级页，返回回我的 */

@@ -1,4 +1,23 @@
-slideEl(ov, d > 0 ? 56 : -56, 300);
+b 顺序判方向，二级页进入右滑入、返回左滑出/左滑入。
+   只动 transform/opacity，动画完自动清除不留残影；系统减弱动态效果时不播。 */
+var pendingOverlayAnim = 0, overlayExitToken = 0;
+function slideEl(el, fromX, dur) {
+  if (!el || !el.animate) return null;
+  try {
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+    if (el.getAnimations) el.getAnimations().forEach(function (a) { a.cancel(); });
+    return el.animate(
+      [{ transform: 'translateX(' + fromX + 'px)', opacity: 0.35 },
+       { transform: 'translateX(0)', opacity: 1 }],
+      { duration: dur || 280, easing: 'cubic-bezier(.32,.72,.24,1)' });
+  } catch (e) { return null; }
+}
+function animateOverlayIfPending() {
+  if (!pendingOverlayAnim) return;
+  var d = pendingOverlayAnim; pendingOverlayAnim = 0;
+  var ov = $('#overlay');
+  ov.style.display = ''; ov.style.pointerEvents = '';
+  slideEl(ov, d > 0 ? 56 : -56, 300);
   window.__lastPageAnim = { type: 'overlay', dir: d, at: Date.now() };
 }
 function snapshotScreen() {
@@ -571,7 +590,7 @@ var LUNAR_MONTHS = { '一月': '正月', '十一月': '冬月', '十二月': '�
 function lunarText(d) {
   if (!lunarDayFmt) return '';
   try {
-    var day = parseInt(lunarDayFmt.format(d), 10);
+    var day = parseLunarDayText(lunarDayFmt.format(d));
     if (day === 1) {
       var m = lunarMonthFmt.format(d).replace(/^闰/, '闰');
       return LUNAR_MONTHS[m] || m;
@@ -686,24 +705,4 @@ function buildMergedReport(showWage, keys, scope) {
 function buildCalendarReport(showWage) {
   var y = ui.calY, m = ui.calM, range = monthRange(y, m), cp = calProject();
   var opt = { range: range, projectId: cp ? cp.id : null, personalOnly: state.role !== 'leader', fillDays: true };
-  var rows = dailyRows(state.records, state.projects, opt);
-  var t = dailyTotals(rows);
-  return finishReport({
-    subtitle: ['项目：' + (cp ? cp.name : '全部项目'), '月份：' + y + '年' + m + '月',
-      '生成日期：' + todayStr()].join('　·　'), monthTitle: y + '年' + m + '月',
-    rows: rows, totals: t, showProject: !cp,
-    filename: sanitizeFilename((cp ? cp.name : '全部项目') + '-' + y + '年' + m + '月') + '.pdf'
-  }, showWage);
-}
-function buildStatsReport(showWage) {
-  var range = presetRange(ui.statsPreset, new Date());
-  var sp = ui.statsProjId ? projById(ui.statsProjId) : null;
-  var opt = {
-    range: range, kind: ui.statsKind || null,
-    projectType: ui.statsProjType || null, projectId: sp ? sp.id : null,
-    worker: state.role === 'leader' ? (ui.statsWorker || null) : null,
-    personalOnly: state.role !== 'leader', fillDays: false
-  };
-  var rows = dailyRows(state.records, state.projects, opt);
-  var t = dailyTotals(rows);
-  var presetLab = {
+  var rows = dailyRows(state.records, stat

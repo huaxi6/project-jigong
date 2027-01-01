@@ -1,4 +1,23 @@
-te() + '</button>';
+Html() + '<div class="bp-body">' + inner + '</div></div>';
+}
+function openBatchDatePicker() {
+  collectBatch();
+  var p = batch.date.split('-');
+  batchPicker = { kind: 'date', from: 'batch', viewY: Number(p[0]), viewM: Number(p[1]) };
+  renderBatchDatePicker();
+}
+function renderBatchDatePicker() {
+  var y = batchPicker.viewY, m = batchPicker.viewM;
+  var first = new Date(y, m - 1, 1);
+  var lead = (first.getDay() + 6) % 7; /* 周一开头，与设计图一致 */
+  var today = todayStr(), cells = '';
+  for (var i = 0; i < 42; i++) {
+    var d = new Date(y, m - 1, 1 - lead + i), ds = dateStr(d);
+    var dim = d.getMonth() + 1 !== m, sun = d.getDay() === 0;
+    cells += '<button class="bp-day' + (dim ? ' dim' : '') + (sun ? ' sun' : '')
+      + (isFutureDate(ds, today) ? ' future' : '')
+      + (ds === batch.date ? ' sel' : '') + (ds === today && ds !== batch.date ? ' today' : '')
+      + '" data-act="bp-date-set" data-v="' + ds + '">' + d.getDate() + '</button>';
   }
   function quick(off, label) {
     var d = new Date(); d.setDate(d.getDate() + off);
@@ -662,22 +681,4 @@ function saveForm(again) {
       r.kind = 'liang'; r.name = form.liangName.trim(); r.qty = num(form.qty);
       r.unit = form.unit.trim() || '个'; r.unitPrice = num(form.unitPrice);
     } else if (calc.rest) {
-      r.kind = 'rest'; r.fromKind = form.kind; r.restType = form.restType || '正常休息';
-      r.workGong = 0; r.workHours = 0; r.otHours = 0; r.amount = 0;
-    } else {
-      r.kind = form.kind; r.workGong = calc.gong; r.workChoice = form.workChoice;
-      r.halfType = form.workChoice === 'half' ? form.halfType : '';
-      r.workHours = form.workChoice === 'hours' ? num(form.workHoursVal)
-        : round2(calc.gong * p[form.kind].hours);
-      r.otChoice = form.otChoice; r.otGong = calc.otGong;
-      r.otHours = calc.otHours; r.stdPrice = p[form.kind].price;
-    }
-    return r;
-  }
-  if (form.editId) {
-    var idx = state.records.findIndex(function (r) { return r.id === form.editId; });
-    if (idx >= 0) { var nr = build(form.dates[0]); nr.id = form.editId; nr.createdAt = state.records[idx].createdAt; state.records[idx] = nr; }
-    save(); toast('已保存'); popOverlay();
-    return;
-  }
-  if (form.worker && state.role === 'leader') ensureWorker(form.w
+      r.kind = 

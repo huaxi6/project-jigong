@@ -1,4 +1,24 @@
- month: '本月', lastMonth: '上月', year: '今年', all: '全部时间' }[ui.statsPreset] || '本月';
+e.projects, opt);
+  var t = dailyTotals(rows);
+  return finishReport({
+    subtitle: ['项目：' + (cp ? cp.name : '全部项目'), '月份：' + y + '年' + m + '月',
+      '生成日期：' + todayStr()].join('　·　'), monthTitle: y + '年' + m + '月',
+    rows: rows, totals: t, showProject: !cp,
+    filename: sanitizeFilename((cp ? cp.name : '全部项目') + '-' + y + '年' + m + '月') + '.pdf'
+  }, showWage);
+}
+function buildStatsReport(showWage) {
+  var range = presetRange(ui.statsPreset, new Date());
+  var sp = ui.statsProjId ? projById(ui.statsProjId) : null;
+  var opt = {
+    range: range, kind: ui.statsKind || null,
+    projectType: ui.statsProjType || null, projectId: sp ? sp.id : null,
+    worker: state.role === 'leader' ? (ui.statsWorker || null) : null,
+    personalOnly: state.role !== 'leader', fillDays: false
+  };
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  var presetLab = { month: '本月', lastMonth: '上月', year: '今年', all: '全部时间' }[ui.statsPreset] || '本月';
   var projLab = sp ? sp.name : (ui.statsProjType === 'team' ? '班组记工'
     : ui.statsProjType === 'personal' ? '个人记工' : '全部项目');
   var rangeLab = range ? range[0] + ' 至 ' + range[1] : '全部时间';
@@ -775,27 +795,4 @@ function viewCalendar() {
   +   '<div class="side">上班 <b>' + fmtNum(gong) + '</b> 个工<br>加班 <b>' + fmtNum(ot) + '</b> 小时<br>工量 <b>' + sum.liang.count + '</b> 笔</div>'
   + '</div></div>'
   + '<div class="cal-grid"><div class="cal-week"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div>'
-  + '<div class="cal-days">' + cells + '</div></div></div>';
-}
-
-/* ---------- 统计页 ---------- */
-function statsRangeLabel() {
-  var r = presetRange(ui.statsPreset, new Date());
-  if (!r) return '全部时间';
-  function f(s) { return s.slice(2, 4) + '.' + s.slice(5, 7) + '.' + s.slice(8, 10); }
-  return f(r[0]) + ' 至 ' + f(r[1]);
-}
-function currentStats() {
-  return summarize(state.records, state.projects, {
-    range: presetRange(ui.statsPreset, new Date()),
-    kind: ui.statsKind || null, projectType: ui.statsProjType || null,
-    projectId: (ui.statsProjId && projById(ui.statsProjId)) ? ui.statsProjId : null,
-    worker: state.role === 'leader' ? (ui.statsWorker || null) : null,
-    personalOnly: state.role !== 'leader'
-  });
-}
-function viewStats() {
-  var s = currentStats();
-  var kindLab = ui.statsKind ? KIND_LABEL[ui.statsKind] : '记工类型';
-  var statsProj = ui.statsProjId ? projById(ui.statsProjId) : null;
-  var projLab = st
+ 

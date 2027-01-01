@@ -1,4 +1,27 @@
-atsProj ? statsProj.name
+ + '<div class="cal-days">' + cells + '</div></div></div>';
+}
+
+/* ---------- 统计页 ---------- */
+function statsRangeLabel() {
+  var r = presetRange(ui.statsPreset, new Date());
+  if (!r) return '全部时间';
+  function f(s) { return s.slice(2, 4) + '.' + s.slice(5, 7) + '.' + s.slice(8, 10); }
+  return f(r[0]) + ' 至 ' + f(r[1]);
+}
+function currentStats() {
+  return summarize(state.records, state.projects, {
+    range: presetRange(ui.statsPreset, new Date()),
+    kind: ui.statsKind || null, projectType: ui.statsProjType || null,
+    projectId: (ui.statsProjId && projById(ui.statsProjId)) ? ui.statsProjId : null,
+    worker: state.role === 'leader' ? (ui.statsWorker || null) : null,
+    personalOnly: state.role !== 'leader'
+  });
+}
+function viewStats() {
+  var s = currentStats();
+  var kindLab = ui.statsKind ? KIND_LABEL[ui.statsKind] : '记工类型';
+  var statsProj = ui.statsProjId ? projById(ui.statsProjId) : null;
+  var projLab = statsProj ? statsProj.name
     : ui.statsProjType === 'personal' ? '个人记工' : ui.statsProjType === 'team' ? '班组记工' : '项目类型';
   var head = '<div class="page-head">'
     + '<div class="export-row"><button class="share-btn" data-act="share-stats" aria-label="导出 PDF"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></span>导出 PDF</button></div>'
@@ -623,23 +646,4 @@ function bpHead(title, chip) {
     + (chip ? '<span class="bp-chip">' + esc(chip) + '</span>' : '') + '</div>';
 }
 function bpWrap(inner) {
-  return '<div class="bp-wrap">' + bpStarsHtml() + '<div class="bp-body">' + inner + '</div></div>';
-}
-function openBatchDatePicker() {
-  collectBatch();
-  var p = batch.date.split('-');
-  batchPicker = { kind: 'date', from: 'batch', viewY: Number(p[0]), viewM: Number(p[1]) };
-  renderBatchDatePicker();
-}
-function renderBatchDatePicker() {
-  var y = batchPicker.viewY, m = batchPicker.viewM;
-  var first = new Date(y, m - 1, 1);
-  var lead = (first.getDay() + 6) % 7; /* 周一开头，与设计图一致 */
-  var today = todayStr(), cells = '';
-  for (var i = 0; i < 42; i++) {
-    var d = new Date(y, m - 1, 1 - lead + i), ds = dateStr(d);
-    var dim = d.getMonth() + 1 !== m, sun = d.getDay() === 0;
-    cells += '<button class="bp-day' + (dim ? ' dim' : '') + (sun ? ' sun' : '')
-      + (isFutureDate(ds, today) ? ' future' : '')
-      + (ds === batch.date ? ' sel' : '') + (ds === today && ds !== batch.date ? ' today' : '')
-      + '" data-act="bp-date-set" data-v="' + ds + '">' + d.getDa
+  return '<div class="bp-wrap">' + bpStars
