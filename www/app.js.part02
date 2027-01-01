@@ -1,3 +1,35 @@
+  if (!isIosApp() && window.AndroidBridge && state.backupFileUri && AndroidBridge.autoBackupToFile) {
+    /* 安卓自定义备份文件：直接覆写所选文件；文件被删/授权失效时原生
+       自动回退下载文件夹并标 customFailed，不静默失败 */
+    autoBackupManual = !!manual;
+    try { AndroidBridge.autoBackupToFile(state.backupFileUri, AUTO_BACKUP_NAME, text); return; } catch (e) {}
+  }
+  if (!isIosApp() && window.AndroidBridge && state.backupDirUri && AndroidBridge.autoBackupToDir) {
+    /* 自定义文件夹：原生写入所选目录同名覆盖；文件夹被删/授权失效时
+       原生自动回退下载文件夹并在结果里标 customFailed，不静默失败 */
+    autoBackupManual = !!manual;
+    try { AndroidBridge.autoBackupToDir(state.backupDirUri, AUTO_BACKUP_NAME, text); return; } catch (e) {}
+  }
+  if (window.AndroidBridge && AndroidBridge.autoBackup) {
+    autoBackupManual = !!manual;
+    try { AndroidBridge.autoBackup(AUTO_BACKUP_NAME, text); return; } catch (e) {}
+  }
+  if (manual) toast('在 app 里打开才能自动备份');
+}
+/* ok=是否写成；place=实际写入位置显示名；customFailed=自定义文件夹失效已回退 */
+window.__autoBackupResult = function (ok, place, customFailed, reason) {
+  if (isIosApp()) { place = '本机 Documents'; customFailed = false; reason = ''; }
+  var meta = loadMeta();
+  meta.lastAutoBackupAt = Date.now();
+  meta.lastAutoBackupOk = !!ok;
+  meta.lastAutoBackupPlace = place || backupDirLabel();
+  meta.lastAutoBackupDirFailed = !!customFailed;
+  meta.lastAutoBackupFailReason = customFailed ? String(reason || '') : '';
+  try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
+  if (autoBackupManual) {
+    toast(ok ? (customFailed
+      ? backupFailHint(meta.lastAutoBackupFailReason) + '（本次已改存默认位置）'
+      : '已备份到「' + meta.lastAutoBackupPlace + '」')
       : '备份失败，请稍后再试');
   }
   autoBackupManual = false;
@@ -819,67 +851,3 @@ function renderPdfShare() {
   }
   var chips = [['month', '本月'], ['3', '近3月'], ['6', '近6月'], ['year', '全年']].map(function (c) {
     return '<button class="ps-chip' + (pdfShare.quick === c[0] ? ' on' : '')
-      + '" data-act="pdfshare-quick" data-v="' + c[0] + '">' + c[1] + '</button>';
-  }).join('');
-  var months = '';
-  for (var m = 1; m <= 12; m++) {
-    var k = monthKey(pdfShare.year, m);
-    var future = sortMonthKeys([k, curKey])[0] !== k;
-    var on = pdfShare.selected.indexOf(k) >= 0;
-    months += '<button class="ps-month' + (on ? ' on' : '') + '" data-act="pdfshare-month" data-v="' + k + '"'
-      + (future ? ' disabled' : '') + '>' + m + '月</button>';
-  }
-  var summary = keys.length
-    ? '已选 <b>' + esc(monthsLabel(keys)) + '</b><br>共 ' + keys.length + ' 个月 · 上班 '
-      + fmtNum(t.gong) + ' 个工 · 加班 ' + fmtNum(t.ot) + ' 小时<br>'
-      + (pdfShare.showWage
-        ? '工资合计 <b>¥' + fmtMoney(t.wage) + '</b> · PDF 带每日工资'
-        : 'PDF 只显示上班和加班，不含工资')
-    : '还没选月份，点上方月份勾选';
-  $('#overlay').innerHTML =
-    '<div class="ov-head"><div class="ov-title-row">'
-    + '<button class="back-btn" data-act="close-overlay" aria-label="返回">‹</button>'
-    + '<div class="title ps-title">生成 PDF</div>'
-    + '<div class="ps-wage-toggle">'
-    + wageBtn('show', pdfShare.showWage ? '👁 显示工资' : '显示', pdfShare.showWage)
-    + wageBtn('hide', pdfShare.showWage ? '隐藏' : '🙈 隐藏工资', !pdfShare.showWage)
-    + '</div></div></div>'
-    + '<div class="ov-body"><div class="wrap" style="padding-top:6px">'
-    + '<div class="ps-flow">项目：' + esc(scope.projLab) + ' · 选月份（可多选）· 右上角切换显示/隐藏工资</div>'
-    + '<div class="ps-chips">' + chips + '</div>'
-    + '<div class="card ps-panel">'
-    + '<div class="ps-yearrow"><button class="ps-year-nav" data-act="pdfshare-year" data-v="-1" aria-label="上一年">‹</button>'
-    + '<span>' + pdfShare.year + '年</span>'
-    + '<button class="ps-year-nav" data-act="pdfshare-year" data-v="1" aria-label="下一年"'
-    + (pdfShare.year >= now.getFullYear() ? ' disabled' : '') + '>›</button></div>'
-    + '<div class="ps-months">' + months + '</div>'
-    + '<div class="ps-range">' + summary + '</div>'
-    + '<div class="ps-seg">'
-    + '<button class="' + (pdfShare.merge ? 'on' : '') + '" data-act="pdfshare-merge" data-v="merge">合并成一份 PDF</button>'
-    + '<button class="' + (!pdfShare.merge ? 'on' : '') + '" data-act="pdfshare-merge" data-v="per">每月一份 PDF</button>'
-    + '</div>'
-    + '<button class="btn-primary ps-gen" data-act="pdfshare-gen"' + (keys.length ? '' : ' disabled') + '>'
-    + (keys.length ? '生成 PDF 并分享' : '先选月份') + '</button>'
-    + '</div>'
-    + '<div class="ps-note">点快捷自动勾选，也可再手动增减月份；跨年选择自动保留<br>'
-    + (pdfShare.showWage ? '切换右上角「隐藏」，PDF 不带任何工资金额'
-      : '隐藏态全程不出现金额，备注里的金额也会去掉') + '</div>'
-    + '</div></div>';
-  $('#overlay').classList.add('show'); animateOverlayIfPending();
-  ui.overlay = 'pdf-share';
-  var nb = $('#overlay .ov-body');
-  if (nb && scroll) nb.scrollTop = scroll;
-}
-function sharePdfFiles(files) {
-  if (files.length === 1 && window.AndroidBridge && AndroidBridge.sharePdf) {
-    AndroidBridge.sharePdf(files[0].name, files[0].base64);
-  } else if (window.AndroidBridge && AndroidBridge.sharePdfs) {
-    AndroidBridge.sharePdfs(JSON.stringify(files));
-  } else if (window.AndroidBridge && AndroidBridge.sharePdf) {
-    files.forEach(function (f) { AndroidBridge.sharePdf(f.name, f.base64); });
-  } else {
-    files.forEach(function (f, idx) {
-      setTimeout(function () {
-        var bin = atob(f.base64), bytes = new Uint8Array(bin.length);
-        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        var a = document.createElement('a');

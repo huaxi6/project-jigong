@@ -1100,6 +1100,100 @@
     #splash .sp-star, #splash .sp-halo, #splash .sp-icon, #splash h1,
     #splash p, #splash .sp-dots i { animation: none; }
   }
+
+  /* ===== 安全橙工业风（v1.0.37 方案四）：日历/我的版式固定，主色跟随主题 ===== */
+  .hazard { height: 12px; flex: 0 0 auto;
+    background: repeating-linear-gradient(-45deg, var(--primary) 0 18px, #1b1b1d 18px 36px); }
+  #page:has(.ind-cal), #page:has(.ind-mine) { background: #f3efe6; }
+  html[data-appearance="dark"] #page:has(.ind-cal),
+  html[data-appearance="dark"] #page:has(.ind-mine) { background: #141518; }
+  .ind-head { background: transparent; padding-top: 0; }
+  .ind-head .hazard { margin: 0 calc(-1 * (var(--safe-right) + 0px)); }
+  .ind-row { justify-content: space-between; align-items: center; padding-top: 16px; }
+  .ind-badge { background: #1b1b1d; color: var(--primary-light); font-weight: 800; font-size: 15px;
+    letter-spacing: 2px; padding: 8px 14px; border-radius: 9px; }
+  .ind-row .share-btn { border-radius: 16px; font-size: 16px; padding: 11px 18px; min-height: 46px; }
+  .ind-month { align-items: baseline; padding: 10px calc(var(--safe-right) + 18px) 12px calc(var(--safe-left) + 18px); }
+  .ind-month .ym { font-size: 34px; font-weight: 800; letter-spacing: .5px; padding: 0; }
+  .ind-month .ym .ym-m { color: var(--primary); }
+  .ind-month .ym .caret { display: inline; color: #1b1b1d; font-size: 17px; margin-left: 8px; }
+  .ind-month .navs { display: flex; gap: 4px; margin-left: auto; }
+  .ind-month .nav-m { color: #8a8378; font-size: 16px; padding: 10px 6px; }
+  .ind-month .nav-m:disabled { color: #cfc8ba; }
+  .ind-cal .cal-proj-row { background: transparent; padding: 2px 16px 0; }
+  .ind-cal .cal-proj-btn { background: #fff; border: 2px solid #1b1b1d; border-radius: 18px;
+    min-height: 62px; padding: 12px 16px; box-shadow: 4px 5px 0 #1b1b1d; }
+  .ind-cal .cal-proj-btn .lab { color: #55504a; font-size: 16px; }
+  .ind-cal .cal-proj-btn .nm { font-size: 19px; }
+  .ind-cal .cal-proj-switch { background: var(--primary-soft); color: var(--primary-dark);
+    padding: 9px 16px; font-size: 15.5px; }
+  .ind-cal .blue-wrap { background: transparent; padding-bottom: 0; }
+  .ind-cal .blue-card { background: #1b1b1d; border-radius: 24px; margin: 18px 16px 4px;
+    padding: 20px; box-shadow: 0 14px 30px rgba(27,27,29,.28); }
+  .ind-cal .blue-card .lab { color: #d8d2c6; }
+  .ind-cal .blue-card .amt { color: var(--primary-light); font-size: 36px; }
+  .ind-cal .blue-card .side { color: #f3efe6; line-height: 2.05; }
+  .ind-cal .blue-card .side b { color: var(--primary-light); font-size: 19px; }
+  .ind-tip { color: #a89f8f; font-size: 14px; margin-top: 14px; line-height: 1.5; max-width: 200px; }
+  .ind-tip .set-pill { background: transparent; border: 1px solid #4a4a4e; color: #d8d2c6;
+    padding: 4px 12px; font-size: 13px; margin-left: 8px; vertical-align: 1px; }
+  .ind-cal .cal-grid { background: #fff; margin: 14px 16px 0; border-radius: 24px;
+    padding: 10px 8px 14px; box-shadow: 0 6px 22px rgba(60,50,30,.07); }
+  .ind-cal .cal-week div:last-child, .ind-cal .cal-day.sun .d { color: #e5484d; }
+  .ind-cal .cal-day.today { background: linear-gradient(160deg, var(--primary-light), var(--primary-dark));
+    border-radius: 16px; color: #fff; }
+  .ind-cal .cal-day.today .d, .ind-cal .cal-day.today .lunar,
+  .ind-cal .cal-day.today .mark { color: #fff; }
+  .ind-cal .cal-day.today .mark .rest-word { color: #ffd9d9; }
+  .ind-cal .cal-day.today .mark.ot { color: #f57c00; font-weight: 800; }
+  /* 我的页工业风 */
+  .ind-mine .mine-head { background: transparent; align-items: flex-start;
+    padding: calc(var(--safe-top) + 22px) calc(var(--safe-right) + 20px) 18px calc(var(--safe-left) + 20px); gap: 16px; }
+  .ind-mine .avatar { width: 76px; height: 76px; background: #1b1b1d; color: var(--primary-light);
+    border: 4px solid var(--primary); font-size: 32px; padding: 0; }
+  .ind-mine .mine-name { font-size: 27px; font-weight: 800; }
+  .ind-role { background: none; border: none; color: #7d7669; font-size: 15px; padding: 6px 0 0;
+    text-align: left; display: block; }
+  .ind-app-badge { display: inline-block; margin-top: 10px; background: var(--primary); color: #fff;
+    font-size: 14px; font-weight: 700; letter-spacing: 1px; padding: 6px 14px; border-radius: 9px; }
+  .ind-mine .wrap { padding: 2px 16px 20px; }
+  .ind-mine .card { border-radius: 24px; padding: 6px 18px; margin-bottom: 16px;
+    box-shadow: 0 6px 22px rgba(60,50,30,.06); }
+  .ind-mine .rowline { padding: 16px 2px; border-bottom-color: #efe9dc; font-size: 17px; }
+  .ind-ico { width: 46px; height: 46px; border-radius: 14px; flex: 0 0 auto;
+    background: var(--primary-soft); color: var(--primary-dark);
+    display: flex; align-items: center; justify-content: center; font-size: 21px; }
+  .ind-row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; }
+  .ind-title { white-space: nowrap; }
+  .ind-dots { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .ind-dots .theme-dot { width: 20px; height: 20px; margin: 0; box-shadow: none; }
+  .ind-dots .theme-dot.cur { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--primary); }
+  .ind-foot { text-align: center; color: #a89f8f; font-size: 14px; padding: 6px 0 14px; }
+  .ind-mine .rowline.danger { color: #e5484d; }
+  /* 深色适配 */
+  html[data-appearance="dark"] .ind-month .ym .caret { color: #eceff3; }
+  html[data-appearance="dark"] .ind-month .nav-m { color: #9a927f; }
+  html[data-appearance="dark"] .ind-month .nav-m:disabled { color: #454c55; }
+  html[data-appearance="dark"] .ind-cal .cal-proj-btn { background: #222327; border-color: #eceff3;
+    box-shadow: 4px 5px 0 rgba(236,239,243,.85); color: #eceff3; }
+  html[data-appearance="dark"] .ind-cal .cal-proj-btn .lab { color: #b6ae9d; }
+  html[data-appearance="dark"] .ind-cal .cal-proj-switch { color: var(--primary-light); }
+  html[data-appearance="dark"] .ind-cal .blue-card { background: #222327;
+    box-shadow: 0 14px 30px rgba(0,0,0,.5), inset 0 0 0 1px #34363c; }
+  html[data-appearance="dark"] .ind-cal .cal-grid { background: #1e2126; }
+  html[data-appearance="dark"] .ind-cal .cal-week div:last-child,
+  html[data-appearance="dark"] .ind-cal .cal-day.sun .d { color: #ff6b6b; }
+  html[data-appearance="dark"] .ind-cal .cal-day.today .d { color: #fff; }
+  html[data-appearance="dark"] .ind-role { color: #9a927f; }
+  html[data-appearance="dark"] .ind-mine .card { background: #1e2126; }
+  html[data-appearance="dark"] .ind-mine .rowline { border-bottom-color: #2c3037; }
+  html[data-appearance="dark"] .ind-dots .theme-dot.cur { box-shadow: 0 0 0 2px #1e2126, 0 0 0 4px var(--primary-light); }
+  @media (max-width: 380px) {
+    .ind-month .ym { font-size: 27px; }
+    .ind-row .share-btn { font-size: 14.5px; padding: 10px 14px; min-height: 42px; }
+    .ind-dots .theme-dot { width: 18px; height: 18px; }
+    .ind-dots { gap: 5px; }
+  }
 </style>
 </head>
 <body>

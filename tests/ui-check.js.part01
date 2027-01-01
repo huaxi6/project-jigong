@@ -183,7 +183,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(200);
   const mine = await text('#page');
-  ok(mine.includes('检查更新') && mine.includes('备份设置') && !mine.includes('导出备份') && mine.includes('v1.0.36'), '我的页五项合并为备份设置入口+版本');
+  ok(mine.includes('检查更新') && mine.includes('备份设置') && !mine.includes('导出备份') && mine.includes('v1.0.37'), '我的页五项合并为备份设置入口+版本');
   await shot('10-mine');
 
   /* 数据持久化：刷新后仍在 */
@@ -689,77 +689,3 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
     };
   });
   ok(await page.locator('[data-act="share-month"]').count() === 1, '主日历页分享按钮保留');
-  const shareBtn = await page.evaluate(() => { const b = document.querySelector('[data-act="share-month"]');
-    const cs = getComputedStyle(b), r = b.getBoundingClientRect();
-    return { txt: b.textContent.trim(), radius: cs.borderRadius, color: cs.color,
-      bg: cs.backgroundImage, h: r.height, right: r.right, iw: window.innerWidth,
-      top: r.top, ymTop: document.querySelector('.month-row .ym').getBoundingClientRect().top,
-      ymCx: (() => { const y = document.querySelector('.month-row .ym').getBoundingClientRect(); return y.left + y.width / 2; })() }; });
-  ok(shareBtn.txt.includes('导出 PDF') && shareBtn.radius === '999px' && shareBtn.color === 'rgb(255, 255, 255)'
-    && shareBtn.bg.includes('linear-gradient') && shareBtn.h >= 36 && shareBtn.h <= 40
-    && shareBtn.right <= shareBtn.iw && shareBtn.top < shareBtn.ymTop
-    && Math.abs(shareBtn.ymCx - shareBtn.iw / 2) < 24,
-    'v1.0.35 导出按钮顶行右上角小胶囊+月份行居中: ' + JSON.stringify(shareBtn));
-  const starry = await page.evaluate(() => {
-    const d = document.querySelector('.starry-deco'), b = document.querySelector('[data-act="share-month"]');
-    if (!d) return null;
-    const dr = d.getBoundingClientRect(), br = b.getBoundingClientRect();
-    return { right: dr.right, btnLeft: br.left, top: dr.top, btnTop: br.top,
-      orbitAnim: getComputedStyle(d.querySelector('.orbit')).animationName,
-      twAnim: getComputedStyle(d.querySelector('.tw')).animationName,
-      constelAnim: getComputedStyle(d.querySelector('.constel')).animationName,
-      moon: getComputedStyle(d.querySelector('.moon')).fill };
-  });
-  ok(starry && starry.right <= starry.btnLeft && Math.abs(starry.top - starry.btnTop) < 12
-    && starry.orbitAnim === 'starry-flow' && starry.twAnim === 'starry-twinkle'
-    && starry.constelAnim === 'starry-glow',
-    '星轨星座装饰在顶行左侧不抢导出按钮且动态: ' + JSON.stringify(starry));
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  ok(await page.evaluate(() =>
-    getComputedStyle(document.querySelector('.starry-deco .orbit')).animationName === 'none'),
-    '减弱动态时星轨静止');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  /* v1.0.32：点分享直接进选月份页，默认隐藏工资、默认选当前月 */
-  await page.evaluate(() => { window.__pdfShares = null;
-    window.AndroidBridge.sharePdfs = j => { window.__pdfShares = JSON.parse(j); }; });
-  await page.click('[data-act="share-month"]');
-  await page.waitForTimeout(350);
-  const psTxt = await text('#overlay');
-  ok(psTxt.includes('生成 PDF') && psTxt.includes('隐藏工资') && psTxt.includes('本月')
-    && psTxt.includes('近3月') && psTxt.includes('全年') && psTxt.includes('合并成一份 PDF')
-    && psTxt.includes('每月一份 PDF'), '分享直接进选月份页（无先选显示隐藏一步）');
-  ok(await page.evaluate(() =>
-    document.querySelector('[data-act="pdfshare-wage"][data-v="hide"]').classList.contains('on')
-    && !document.querySelector('[data-act="pdfshare-wage"][data-v="show"]').classList.contains('on')),
-    '默认隐藏工资态');
-  ok(!/¥\d/.test(psTxt) && psTxt.includes('不含工资'), '隐藏态摘要无金额');
-  ok(await page.evaluate(() => {
-    const now = new Date();
-    const sel = [...document.querySelectorAll('.ps-month.on')].map(b => b.dataset.v);
-    return sel.length === 1 && sel[0] === now.getFullYear() + '-' + (now.getMonth() + 1);
-  }), '默认只选当前月');
-  ok(!(await page.evaluate(() => window.__pdfShare)), '生成前不生成PDF');
-  await shot('71-pdfshare-hide');
-  /* 返回退回日历 */
-  await back();
-  await page.waitForTimeout(300);
-  ok(!(await overlayShown()), '返回键退回日历（选月份页逐层退）');
-  /* 切显示工资 + 生成单月 */
-  await page.click('[data-act="share-month"]');
-  await page.waitForTimeout(350);
-  ok(await page.evaluate(() =>
-    document.querySelector('[data-act="pdfshare-wage"][data-v="hide"]').classList.contains('on')),
-    '每次进入默认隐藏（不记住上次显示）');
-  await page.click('[data-act="pdfshare-wage"][data-v="show"]');
-  await page.waitForTimeout(250);
-  const psShowTxt = await text('#overlay');
-  ok(psShowTxt.includes('显示工资') && /工资合计 ¥/.test(psShowTxt), '显示态摘要带工资合计');
-  await shot('72-pdfshare-show');
-  await page.click('[data-act="pdfshare-gen"]');
-  await page.waitForTimeout(900);
-  const pdfShare = await page.evaluate(() => window.__pdfShare);
-  ok(!!pdfShare, '显示工资生成单月 PDF（原生桥 sharePdf）');
-  ok(/^测试-\d{4}年\d{1,2}月\.pdf$/.test(pdfShare.name) && !/显示|隐藏|工资|工地记工|项目记工/.test(pdfShare.name), '显示版PDF文件名只含项目月份无后缀: ' + pdfShare.name);
-  ok(!(await overlayShown()), '生成后回日历页');
-  const pdfBuf = Buffer.from(pdfShare.b64, 'base64');
-  ok(pdfBuf.subarray(0, 4).toString() === '%PDF', '样例PDF文件头 %PDF');

@@ -502,7 +502,7 @@ function buildPdfFromJpegs(images) {
 
 /* ---------- GitHub 更新检查（纯函数） ---------- */
 var GITHUB_REPO = 'huaxi6/project-jigong';
-var APP_VERSION = '1.0.36'; /* v1.0.36 双系统统一版（GitHub 发布） */
+var APP_VERSION = '1.0.37'; /* v1.0.37 安全橙工业风（双系统 GitHub 发布） */
 function parseVersion(v) {
   var m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -856,35 +856,3 @@ function doAutoBackup(manual) {
     autoBackupManual = !!manual;
     try { AndroidBridge.autoBackupToPath(state.backupDirPath, AUTO_BACKUP_NAME, text); return; } catch (e) {}
   }
-  if (!isIosApp() && window.AndroidBridge && state.backupFileUri && AndroidBridge.autoBackupToFile) {
-    /* 安卓自定义备份文件：直接覆写所选文件；文件被删/授权失效时原生
-       自动回退下载文件夹并标 customFailed，不静默失败 */
-    autoBackupManual = !!manual;
-    try { AndroidBridge.autoBackupToFile(state.backupFileUri, AUTO_BACKUP_NAME, text); return; } catch (e) {}
-  }
-  if (!isIosApp() && window.AndroidBridge && state.backupDirUri && AndroidBridge.autoBackupToDir) {
-    /* 自定义文件夹：原生写入所选目录同名覆盖；文件夹被删/授权失效时
-       原生自动回退下载文件夹并在结果里标 customFailed，不静默失败 */
-    autoBackupManual = !!manual;
-    try { AndroidBridge.autoBackupToDir(state.backupDirUri, AUTO_BACKUP_NAME, text); return; } catch (e) {}
-  }
-  if (window.AndroidBridge && AndroidBridge.autoBackup) {
-    autoBackupManual = !!manual;
-    try { AndroidBridge.autoBackup(AUTO_BACKUP_NAME, text); return; } catch (e) {}
-  }
-  if (manual) toast('在 app 里打开才能自动备份');
-}
-/* ok=是否写成；place=实际写入位置显示名；customFailed=自定义文件夹失效已回退 */
-window.__autoBackupResult = function (ok, place, customFailed, reason) {
-  if (isIosApp()) { place = '本机 Documents'; customFailed = false; reason = ''; }
-  var meta = loadMeta();
-  meta.lastAutoBackupAt = Date.now();
-  meta.lastAutoBackupOk = !!ok;
-  meta.lastAutoBackupPlace = place || backupDirLabel();
-  meta.lastAutoBackupDirFailed = !!customFailed;
-  meta.lastAutoBackupFailReason = customFailed ? String(reason || '') : '';
-  try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
-  if (autoBackupManual) {
-    toast(ok ? (customFailed
-      ? backupFailHint(meta.lastAutoBackupFailReason) + '（本次已改存默认位置）'
-      : '已备份到「' + meta.lastAutoBackupPlace + '」')

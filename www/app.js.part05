@@ -1,3 +1,96 @@
+  var body = '';
+  if (isJie) {
+    body = '<div class="kind-tabs">'
+      + '<button data-act="form-jiekind" data-v="jie" class="' + (form.jieKind === 'jie' ? 'on' : '') + '">借支</button>'
+      + '<button data-act="form-jiekind" data-v="jiesuan" class="' + (form.jieKind === 'jiesuan' ? 'on' : '') + '">结算</button></div>'
+      + '<div class="big-amount"><div class="lab">本次' + (form.jieKind === 'jie' ? '借支' : '结算') + '金额</div>'
+      + '<div class="in-row"><span class="yen">¥</span>'
+      + '<input id="f-amount" type="number" inputmode="decimal" placeholder="0.00" value="' + esc(form.amount) + '"></div></div>'
+      + '<div class="sec-lab">本次' + (form.jieKind === 'jie' ? '借支' : '结算') + '属于 (选填)</div>'
+      + '<div class="radio-grid">' + JIE_CATS.map(function (c) {
+          return '<button data-act="form-cat" data-v="' + c + '" class="' + (form.category === c ? 'on' : '') + '">'
+            + '<span class="dot"></span>' + c + '</button>';
+        }).join('') + '</div>';
+  } else {
+    body = '<div class="kind-tabs">'
+      + ['dian', 'bao', 'liang'].map(function (k) {
+          return '<button data-act="form-kind" data-v="' + k + '" class="' + (form.kind === k ? 'on' : '') + '">' + KIND_LABEL[k] + '</button>';
+        }).join('') + '</div>';
+    if (form.kind === 'liang') {
+      body += '<div class="form-card" style="margin-top:10px">'
+        + fieldInput('工量名称', 'f-liangName', form.liangName, '如：砌砖、绑钢筋', 'text')
+        + fieldInput('数量', 'f-qty', form.qty, '请输入数量', 'number')
+        + fieldInput('单位', 'f-unit', form.unit, '如：个、㎡、米、吨', 'text')
+        + fieldInput('单价(元)', 'f-unitPrice', form.unitPrice, '请输入单价', 'number')
+        + '</div>'
+        + '<div class="calc-line" id="calc-line">' + calcText(calc) + '</div>';
+    } else {
+      body += workOptHtml(p);
+    }
+  }
+  body += '<div class="form-card" style="margin-top:10px">'
+    + '<div class="field"><span class="fl"><span class="ic">▤</span>备注</span><span class="fv">'
+    + '<input id="f-note" type="text" placeholder="请输入" value="' + esc(form.note) + '"></span></div></div>'
+    + '<div class="form-card"><div class="sec-lab" style="padding-bottom:0"><span class="gray">▦</span> 照片</div>'
+    + '<div class="photo-box"><div class="photo-tip">律师提醒：记工时最好能拍摄工作照片</div>'
+    + '<div class="photo-row">'
+    + (form.photo
+        ? '<img class="photo-thumb" src="' + form.photo + '" alt="工作照片"><button class="photo-del" data-act="form-photo-del">删除照片</button>'
+        : '<button class="photo-add" data-act="form-photo"><span class="plus">+</span>添加图片<span class="badge">留证</span></button>')
+    + '</div></div></div>'
+    + (form.editId ? '<div style="padding:6px 16px 18px"><button class="link-btn danger" data-act="form-delete-record" style="font-size:15px">删除这条记录</button></div>' : '<div style="height:14px"></div>')
+    + '<input type="file" id="photo-file" class="hidden-file" accept="image/*">';
+  var foot = '<div class="ov-foot">'
+    + (form.editId ? '' : '<button class="btn-plain" data-act="form-save-again">保存 并再记一笔</button>')
+    + '<button class="btn-primary" data-act="form-save">保存</button></div>';
+  var ov = $('#overlay');
+  ov.innerHTML = head + '<div class="ov-body">' + common + body + '</div>' + foot;
+  ov.classList.add('show'); animateOverlayIfPending();
+  ui.overlay = 'form';
+  var pf = $('#photo-file');
+  if (pf) pf.addEventListener('change', onPhotoPick);
+}
+function fieldInput(label, id, value, placeholder, type) {
+  return '<div class="field"><span class="fl">' + label + '</span><span class="fv">'
+    + '<input id="' + id + '" type="' + type + '"' + (type === 'number' ? ' inputmode="decimal"' : '')
+    + ' placeholder="' + placeholder + '" value="' + esc(value) + '"></span></div>';
+}
+function calcText(calc) {
+  if (form.mode === 'jie') return '';
+  if (form.kind === 'liang')
+    return '金额 = ' + fmtNum(num(form.qty)) + ' ' + esc(form.unit || '') + ' × ' + fmtNum(num(form.unitPrice))
+      + ' 元 = <b>¥' + fmtMoney(calc.amount) + '</b>' + (form.dates.length > 1 ? '（每天各记一笔）' : '');
+  if (calc.rest) return '休息（' + esc(form.restType || '正常休息') + '），工钱 ¥0';
+  var std = calc.std;
+  var otTxt = calc.otHours > 0
+    ? '，加班 ' + (form.otChoice === 'gong' ? fmtNum(calc.otGong) + ' 个工' : fmtNum(calc.otHours) + ' 小时')
+    : '';
+  return '上班 ' + fmtNum(calc.gong) + ' 个工 × ' + fmtNum(std.price) + ' 元' + otTxt
+    + '，共 <b>¥' + fmtMoney(calc.amount) + '</b>' + (form.dates.length > 1 ? '（每天各记一笔）' : '');
+}
+function refreshCalc() {
+  collectForm();
+  var calc = formCalc();
+  var amt = $('#wage-amt');
+  if (amt) amt.textContent = calc.amount.toFixed(2);
+  var el = $('#calc-line');
+  if (el) el.innerHTML = calcText(calc);
+}
+/* 照片式按钮组：上班 [1个工][选工天][选小时][休息] / [上下午]；加班 [无加班][选工天][选小时] */
+function optBtn(act, v, label, on, disabled) {
+  return '<button class="opt-btn' + (on ? ' on' : '') + '" data-act="' + act + '" data-v="' + v + '"'
+    + (disabled ? ' disabled' : '') + '>' + label + '</button>';
+}
+function workOptHtml(p) {
+  var std = p[form.kind], calc = formCalc(), rest = form.workChoice === 'rest';
+  var gongLab = form.workChoice === 'gong' && form.workGongVal ? fmtNum(num(form.workGongVal)) + '个工' : '选工天 ✎';
+  var hoursLab = form.workChoice === 'hours' && form.workHoursVal ? num(form.workHoursVal).toFixed(1) + '小时' : '选小时 ↕';
+  var restLab = rest ? esc(form.restType || '休息') : '休息';
+  var halfLab = form.workChoice === 'half' && form.halfType ? esc(form.halfType) : '上下午 ↕';
+  var otGongLab = form.otChoice === 'gong' && form.otGongVal ? fmtNum(num(form.otGongVal)) + '个工' : '选工天 ✎';
+  var otHoursLab = form.otChoice === 'hours' && form.otHoursVal ? num(form.otHoursVal).toFixed(1) + '小时' : '选小时 ↕';
+  return '<div class="form-card" style="margin-top:10px">'
+    + '<div class="work-sec"><div class="sec-title">上班</div><div class="opt-grid">'
     +   optBtn('form-work-choice', 'one', '1个工', form.workChoice === 'one')
     +   optBtn('form-work-choice', 'gong', gongLab, form.workChoice === 'gong')
     +   optBtn('form-work-choice', 'hours', hoursLab, form.workChoice === 'hours')
@@ -642,166 +735,3 @@ document.addEventListener('click', function (ev) {
     case 'proj-table': openProjectTable(pid, ''); break;
     case 'table-kind': openProjectTable(pid, v, true); break;
     case 'proj-record': openForm({ mode: 'record', projectId: pid }); break;
-    case 'proj-jie': openForm({ mode: 'jie', projectId: pid }); break;
-    case 'np-type': {
-      var nm = $('#np-name'); if (nm) editingProject.name = nm.value;
-      editingProject.type = v; renderNewProject(); break;
-    }
-    case 'np-save': {
-      var name = ($('#np-name').value || '').trim();
-      if (!name) { toast('请填写项目名称'); break; }
-      if (!canAddProject(state.projects)) { toast('最多可创建' + MAX_PROJECTS + '个项目，已达上限'); break; }
-      editingProject.name = name; editingProject.createdAt = Date.now();
-      state.projects.push(editingProject);
-      state.lastProjectId = editingProject.id;
-      if (newProjectFromCal) state.calProjectId = editingProject.id;
-      newProjectFromCal = false;
-      save(); closeOverlay();
-      ui.tab = state.calProjectId === editingProject.id && ui.tab === 'calendar' ? 'calendar' : 'projects';
-      ui.projTab = editingProject.type === 'team' ? 'team' : 'mine';
-      render(); toast('项目已创建'); break;
-    }
-    case 'proj-rename':
-      inputSheet('项目名称', '项目名称', editingProject.name, '请输入项目名称', function (val) {
-        if (!val) { toast('名称不能为空'); return; }
-        editingProject.name = val; save(); closeSheet();
-        openProjectSettings(editingProject.id, true);
-      }); break;
-    case 'proj-std': {
-      var nmEl = $('#np-name'); if (nmEl) editingProject.name = nmEl.value;
-      var inForm = ui.overlay === 'form';
-      var proj = inForm ? formProject() : editingProject;
-      openStdSheet(proj, el.dataset.kind, function () {
-        if (inForm) renderForm();
-        else if (ui.overlay === 'new-project') renderNewProject();
-        else openProjectSettings(editingProject.id, true);
-      }); break;
-    }
-    case 'form-std': {
-      collectForm();
-      openStdSheet(formProject(), form.kind, function () { renderForm(); });
-      break;
-    }
-    case 'std-otmode':
-      collectStd();
-      stdEdit.draft.otMode = stdEdit.draft.otMode === 'hour' ? 'gong' : 'hour';
-      if (stdEdit.draft.otMode === 'hour' && !(stdEdit.draft.otHourPrice > 0))
-        stdEdit.draft.otHourPrice = stdEdit.draft.otHours > 0
-          ? round2(stdEdit.draft.price / stdEdit.draft.otHours) : 0;
-      renderStdSheet(); break;
-    case 'std-ok': {
-      collectStd();
-      var d = stdEdit.draft;
-      if (!(d.hours > 0) || !(d.price > 0)) { toast('上班小时和金额要大于 0'); break; }
-      if (d.otMode === 'gong' && !(d.otHours > 0)) { toast('加班折工小时要大于 0'); break; }
-      if (d.otMode === 'hour' && !(d.otHourPrice > 0)) { toast('加班小时价要大于 0'); break; }
-      stdEdit.project[stdEdit.kind] = d;
-      if (projById(stdEdit.project.id)) save();
-      var after = stdEdit.after; stdEdit = null;
-      closeSheet(); if (after) after();
-      toast('标准已保存'); break;
-    }
-    case 'worker-add':
-      inputSheet('添加工人', '工人姓名', '', '请输入姓名', function (val) {
-        if (!val) { toast('姓名不能为空'); return; }
-        if (editingProject.workers.indexOf(val) >= 0) { toast('已有这个工人'); return; }
-        editingProject.workers.push(val); save(); closeSheet();
-        openProjectSettings(editingProject.id, true);
-      }); break;
-    case 'worker-del':
-      editingProject.workers.splice(Number(el.dataset.i), 1); save();
-      openProjectSettings(editingProject.id, true); break;
-    case 'proj-delete': {
-      var p = editingProject;
-      var cnt = state.records.filter(function (r) { return r.projectId === p.id; }).length;
-      confirmSheet('删除项目', '确定删除「' + p.name + '」？该项目下 ' + cnt + ' 条记工/借支记录也会一起删除，不能恢复。',
-        '删除', function () {
-          state.projects = state.projects.filter(function (x) { return x.id !== p.id; });
-          state.records = state.records.filter(function (r) { return r.projectId !== p.id; });
-          if (state.calProjectId === p.id) state.calProjectId = '';
-          if (state.lastProjectId === p.id) state.lastProjectId = '';
-          if (ui.statsProjId === p.id) ui.statsProjId = '';
-          save(); closeSheet(); closeOverlay(); ui.tab = 'projects'; render(); toast('项目已删除');
-        }, true);
-      break;
-    }
-
-    /* 表单 */
-    case 'close-overlay': popOverlay(); break;
-    case 'close-sheet': if (batchPicker) bpReturn(); else closeSheet(); break;
-    case 'confirm-ok': { var cb = confirmCb; confirmCb = null; if (cb) cb(); break; }
-    case 'form-mode': collectForm(); form.mode = v; renderForm(); break;
-    case 'form-kind': collectForm(); form.kind = v; renderForm(); break;
-    case 'form-jiekind': collectForm(); form.jieKind = v; renderForm(); break;
-    case 'form-work-choice':
-      collectForm();
-      if (v === 'one') { form.workChoice = 'one'; renderForm(); }
-      else if (v === 'gong') openGongSheet('work');
-      else if (v === 'hours') openHoursSheet('work');
-      else if (v === 'rest') openRestSheet();
-      else if (v === 'half') openHalfSheet();
-      break;
-    case 'form-ot-choice':
-      collectForm();
-      if (form.workChoice === 'rest') break;
-      if (v === 'none') { form.otChoice = 'none'; renderForm(); }
-      else if (v === 'gong') openGongSheet('ot');
-      else if (v === 'hours') openHoursSheet('ot');
-      break;
-    case 'form-rest-type':
-      form.workChoice = 'rest'; form.restType = v; form.otChoice = 'none';
-      closeSheet(); renderForm(); break;
-    case 'form-half-type':
-      form.workChoice = 'half'; form.halfType = v;
-      closeSheet(); renderForm(); break;
-    case 'pick-chip': {
-      var inp = $('#pick-input'); if (inp) inp.value = v;
-      document.querySelectorAll('.pick-btn').forEach(function (b) {
-        b.classList.toggle('on', b.dataset.v === v);
-      });
-      break;
-    }
-    case 'pick-ok': {
-      var pv = num(($('#pick-input') || {}).value);
-      if (!(pv > 0)) { toast(pickTarget && pickTarget.kind === 'hours' ? '请选择或输入小时' : '请选择或输入个工数'); break; }
-      if (pickTarget.kind === 'gong') {
-        if (pickTarget.target === 'ot') { form.otChoice = 'gong'; form.otGongVal = String(pv); }
-        else { form.workChoice = 'gong'; form.workGongVal = String(pv); }
-      } else {
-        if (pickTarget.target === 'ot') { form.otChoice = 'hours'; form.otHoursVal = String(pv); }
-        else { form.workChoice = 'hours'; form.workHoursVal = String(pv); }
-      }
-      pickTarget = null;
-      closeSheet(); renderForm(); break;
-    }
-    case 'form-cat': collectForm(); form.category = form.category === v ? '' : v; renderForm(); break;
-    case 'form-project':
-      collectForm();
-      menuSheet('选择项目', state.projects.map(function (p) {
-        return [p.name + (p.type === 'team' ? '（班组）' : ''), 'form-project-set', p.id, p.id === form.projectId];
-      })); break;
-    case 'form-project-set':
-      form.projectId = v;
-      state.lastProjectId = v; save();
-      if (form.worker && formProject().workers.indexOf(form.worker) < 0
-          && rosterNames().indexOf(form.worker) < 0) form.worker = '';
-      closeSheet(); renderForm(); break;
-    case 'form-worker':
-      collectForm();
-      var wopts = formProject().workers.slice();
-      rosterNames().forEach(function (w) { if (wopts.indexOf(w) < 0) wopts.push(w); });
-      menuSheet('选择工人', [['不指定工人', 'form-worker-set', '', !form.worker]]
-        .concat(wopts.map(function (w) {
-          return [w, 'form-worker-set', w, w === form.worker];
-        }))); break;
-    case 'form-worker-set': form.worker = v; closeSheet(); renderForm(); break;
-    case 'form-date': openDatePick(); break;
-    case 'datepick-prev':
-      datePick.m--; if (datePick.m < 1) { datePick.m = 12; datePick.y--; } renderDatePick(); break;
-    case 'datepick-next':
-      datePick.m++; if (datePick.m > 12) { datePick.m = 1; datePick.y++; } renderDatePick(); break;
-    case 'datepick-day': {
-      var ds = el.dataset.date, ix = datePick.sel.indexOf(ds);
-      if (datePick.single) datePick.sel = [ds];
-      else if (ix >= 0) datePick.sel.splice(ix, 1);
-      else datePick.sel.push(ds);

@@ -1,3 +1,67 @@
+      + '" data-act="pdfshare-quick" data-v="' + c[0] + '">' + c[1] + '</button>';
+  }).join('');
+  var months = '';
+  for (var m = 1; m <= 12; m++) {
+    var k = monthKey(pdfShare.year, m);
+    var future = sortMonthKeys([k, curKey])[0] !== k;
+    var on = pdfShare.selected.indexOf(k) >= 0;
+    months += '<button class="ps-month' + (on ? ' on' : '') + '" data-act="pdfshare-month" data-v="' + k + '"'
+      + (future ? ' disabled' : '') + '>' + m + '月</button>';
+  }
+  var summary = keys.length
+    ? '已选 <b>' + esc(monthsLabel(keys)) + '</b><br>共 ' + keys.length + ' 个月 · 上班 '
+      + fmtNum(t.gong) + ' 个工 · 加班 ' + fmtNum(t.ot) + ' 小时<br>'
+      + (pdfShare.showWage
+        ? '工资合计 <b>¥' + fmtMoney(t.wage) + '</b> · PDF 带每日工资'
+        : 'PDF 只显示上班和加班，不含工资')
+    : '还没选月份，点上方月份勾选';
+  $('#overlay').innerHTML =
+    '<div class="ov-head"><div class="ov-title-row">'
+    + '<button class="back-btn" data-act="close-overlay" aria-label="返回">‹</button>'
+    + '<div class="title ps-title">生成 PDF</div>'
+    + '<div class="ps-wage-toggle">'
+    + wageBtn('show', pdfShare.showWage ? '👁 显示工资' : '显示', pdfShare.showWage)
+    + wageBtn('hide', pdfShare.showWage ? '隐藏' : '🙈 隐藏工资', !pdfShare.showWage)
+    + '</div></div></div>'
+    + '<div class="ov-body"><div class="wrap" style="padding-top:6px">'
+    + '<div class="ps-flow">项目：' + esc(scope.projLab) + ' · 选月份（可多选）· 右上角切换显示/隐藏工资</div>'
+    + '<div class="ps-chips">' + chips + '</div>'
+    + '<div class="card ps-panel">'
+    + '<div class="ps-yearrow"><button class="ps-year-nav" data-act="pdfshare-year" data-v="-1" aria-label="上一年">‹</button>'
+    + '<span>' + pdfShare.year + '年</span>'
+    + '<button class="ps-year-nav" data-act="pdfshare-year" data-v="1" aria-label="下一年"'
+    + (pdfShare.year >= now.getFullYear() ? ' disabled' : '') + '>›</button></div>'
+    + '<div class="ps-months">' + months + '</div>'
+    + '<div class="ps-range">' + summary + '</div>'
+    + '<div class="ps-seg">'
+    + '<button class="' + (pdfShare.merge ? 'on' : '') + '" data-act="pdfshare-merge" data-v="merge">合并成一份 PDF</button>'
+    + '<button class="' + (!pdfShare.merge ? 'on' : '') + '" data-act="pdfshare-merge" data-v="per">每月一份 PDF</button>'
+    + '</div>'
+    + '<button class="btn-primary ps-gen" data-act="pdfshare-gen"' + (keys.length ? '' : ' disabled') + '>'
+    + (keys.length ? '生成 PDF 并分享' : '先选月份') + '</button>'
+    + '</div>'
+    + '<div class="ps-note">点快捷自动勾选，也可再手动增减月份；跨年选择自动保留<br>'
+    + (pdfShare.showWage ? '切换右上角「隐藏」，PDF 不带任何工资金额'
+      : '隐藏态全程不出现金额，备注里的金额也会去掉') + '</div>'
+    + '</div></div>';
+  $('#overlay').classList.add('show'); animateOverlayIfPending();
+  ui.overlay = 'pdf-share';
+  var nb = $('#overlay .ov-body');
+  if (nb && scroll) nb.scrollTop = scroll;
+}
+function sharePdfFiles(files) {
+  if (files.length === 1 && window.AndroidBridge && AndroidBridge.sharePdf) {
+    AndroidBridge.sharePdf(files[0].name, files[0].base64);
+  } else if (window.AndroidBridge && AndroidBridge.sharePdfs) {
+    AndroidBridge.sharePdfs(JSON.stringify(files));
+  } else if (window.AndroidBridge && AndroidBridge.sharePdf) {
+    files.forEach(function (f) { AndroidBridge.sharePdf(f.name, f.base64); });
+  } else {
+    files.forEach(function (f, idx) {
+      setTimeout(function () {
+        var bin = atob(f.base64), bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        var a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
         a.download = f.name; a.click();
         setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
@@ -325,7 +389,7 @@ function viewCalendar() {
       line2 = '<span class="mark ot' + (String(mk.ot).indexOf('.') >= 0 ? ' small' : '') + '">' + otLabel(mk.ot) + '</span>';
     else if (mk.amt && mk.rest) line2 = '<span class="mark rest">休</span>';
     else line2 = '<span class="mark ot"></span>';
-    cells += '<button class="cal-day' + (isToday ? ' today' : '') + '" data-act="cal-day" data-date="' + ds + '">'
+    cells += '<button class="cal-day' + (isToday ? ' today' : '') + (dt.getDay() === 0 ? ' sun' : '') + '" data-act="cal-day" data-date="' + ds + '">'
       + (mk.jie ? '<span class="jie-dot" title="借支"></span>' : '')
       + '<span class="d">' + (isToday ? '今' : d) + '</span>'
       + '<span class="lunar">' + lunarText(dt) + '</span>'
@@ -333,28 +397,29 @@ function viewCalendar() {
       + '</button>';
   }
   var isCurMonth = (y === today.getFullYear() && m === today.getMonth() + 1);
-  return ''
-  + '<div class="page-head">'
-  +   '<div class="export-row starry-row"><div class="starry-deco" aria-hidden="true"><svg viewBox="0 0 238 46" preserveAspectRatio="xMinYMid meet"><path class="orbit" d="M6 40 Q 90 -14 232 26"/><path class="constel" d="M38 30 L74 14 L112 24 L150 9 L188 19"/><circle class="node-halo" cx="38" cy="30" r="4.6"/><circle class="node" cx="38" cy="30" r="2.1"/><circle class="node-halo" cx="74" cy="14" r="4.6"/><circle class="node" cx="74" cy="14" r="2.1"/><circle class="node-halo" cx="112" cy="24" r="4.6"/><circle class="node" cx="112" cy="24" r="2.1"/><circle class="node-halo" cx="150" cy="9" r="4.6"/><circle class="node" cx="150" cy="9" r="2.1"/><circle class="node-halo" cx="188" cy="19" r="4.6"/><circle class="node" cx="188" cy="19" r="2.1"/><circle class="tw d0" cx="12" cy="22" r="1.2"/><circle class="tw d1" cx="24" cy="12" r="1"/><circle class="tw d2" cx="56" cy="34" r="1.1"/><circle class="tw d3" cx="92" cy="10" r="1.3"/><circle class="tw d0" cx="128" cy="34" r="1"/><circle class="tw d1" cx="166" cy="28" r="1.2"/><circle class="tw d2" cx="202" cy="34" r="1"/><circle class="tw d3" cx="214" cy="8" r="1.1"/><circle class="tw d0" cx="100" cy="38" r="0.9"/><circle class="tw d1" cx="58" cy="6" r="0.9"/><path class="spark" d="M204 4v8M200 8h8"/><path class="spark" d="M132 36v7M128.5 39.5h7"/><circle class="moon" cx="219" cy="15" r="8"/><circle class="moon-cut" cx="222.6" cy="12.8" r="6.9"/></svg></div><button class="share-btn" data-act="share-month" aria-label="导出 PDF"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></span>导出 PDF</button></div>'
-  +   '<div class="cal-head month-row">'
-  +     '<button class="nav-m" data-act="cal-prev">上个月</button>'
-  +     '<button class="ym" data-act="cal-ym">' + y + '年' + m + '月<span class="caret">⌄</span></button>'
-  +     '<button class="nav-m" data-act="cal-next"' + (isCurMonth ? ' disabled' : '') + '>下个月</button>'
+  return '<div class="ind-cal">'
+  + '<div class="page-head ind-head"><div class="hazard" aria-hidden="true"></div>'
+  +   '<div class="export-row ind-row"><span class="ind-badge">项目记工</span>'
+  +     '<button class="share-btn" data-act="share-month" aria-label="导出 PDF"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></span>导出 PDF</button></div>'
+  +   '<div class="cal-head month-row ind-month">'
+  +     '<button class="ym" data-act="cal-ym">' + y + '年<span class="ym-m">' + m + '月</span><span class="caret">▼</span></button>'
+  +     '<span class="navs"><button class="nav-m" data-act="cal-prev">‹ 上月</button>'
+  +     '<button class="nav-m" data-act="cal-next"' + (isCurMonth ? ' disabled' : '') + '>下月 ›</button></span>'
   +   '</div>'
   + '</div>'
-  + '<div class="cal-tip"><span>' + (cp ? '「' + esc(cp.name) + '」' : '')
-  +   (hasRec ? '本月已记工，点击日期查看或补记' : '本月还未记工，点击下方日历开始记录吧～') + '</span>'
-  +   '<button class="set-pill" data-act="goto-projects">⚙ 设置</button></div>'
   + '<div class="cal-proj-row"><button class="cal-proj-btn" data-act="cal-proj">'
   +   '<span class="lab">查看项目</span><span class="nm">' + (cp ? esc(cp.name) : '全部项目') + '</span>'
   +   '<span class="cal-proj-switch">切换 ▾</span></button></div>'
   + '<div class="blue-wrap"><div class="blue-card">'
-  +   '<div><div class="lab">本月工钱 (元) <button class="eye-btn" style="color:#fff" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div>'
-  +   '<div class="amt">' + money(sum.wage) + '</div></div>'
+  +   '<div><div class="lab">本月工钱 (元) <button class="eye-btn" style="color:#d8d2c6" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div>'
+  +   '<div class="amt">' + money(sum.wage) + '</div>'
+  +   '<div class="ind-tip">' + (cp ? '「' + esc(cp.name) + '」' : '')
+  +   (hasRec ? '本月已记工，点击日期查看或补记' : '本月还未记工')
+  +   '<button class="set-pill" data-act="goto-projects">⚙ 设置</button></div></div>'
   +   '<div class="side">上班 <b>' + fmtNum(gong) + '</b> 个工<br>加班 <b>' + fmtNum(ot) + '</b> 小时<br>工量 <b>' + sum.liang.count + '</b> 笔</div>'
   + '</div></div>'
   + '<div class="cal-grid"><div class="cal-week"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div>'
-  + '<div class="cal-days">' + cells + '</div></div>';
+  + '<div class="cal-days">' + cells + '</div></div></div>';
 }
 
 /* ---------- 统计页 ---------- */
@@ -683,62 +748,3 @@ function openWorkerTable(name, kind, isRestore) {
     }).join('');
   var rows = list.map(function (r) {
     var green = r.kind === 'jie' || r.kind === 'jiesuan';
-    var proj = projById(r.projectId);
-    return '<button class="tbl-row" data-act="flow-edit" data-id="' + r.id + '">'
-      + '<span class="dt">' + r.date + '</span>'
-      + '<span class="tag' + (green ? ' jie' : r.kind === 'rest' ? ' rest' : '') + '">' + KIND_LABEL[r.kind] + '</span>'
-      + '<span class="detail">' + esc((proj ? proj.name + ' · ' : '') + tableDetail(r).replace(name + ' · ', '')) + '</span>'
-      + '<span class="amt ' + (green ? 'green' : 'blue') + '">' + (r.kind === 'rest' ? '—' : '¥' + money(r.amount)) + '</span></button>';
-  }).join('');
-  var note = workerNote(name);
-  $('#overlay').innerHTML =
-    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="close-overlay">‹</button>'
-    + '<div class="title" style="flex:1;text-align:center;font-size:19px;font-weight:700;min-width:0;'
-    + 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(name) + (note ? ' · ' + esc(note) : '') + '</div>'
-    + '<button class="link-btn" data-act="team-worker-record" data-name="' + esc(name) + '" style="flex:0 0 auto">记工</button></div></div>'
-    + '<div class="ov-body">'
-    + '<div class="tbl-sum">'
-    +   '<div class="cell"><div class="lab">累计工钱</div><div class="val blue">' + money(sum.wage) + '</div></div>'
-    +   '<div class="cell"><div class="lab">借支</div><div class="val green">' + money(sum.jie.amount) + '</div></div>'
-    +   '<div class="cell"><div class="lab">结算</div><div class="val green">' + money(sum.jiesuan.amount) + '</div></div>'
-    +   '<div class="cell"><div class="lab">未结算</div><div class="val orange">' + money(sum.unsettled) + '</div></div>'
-    + '</div>'
-    + '<div style="display:flex;gap:10px;padding:12px 14px 0">'
-    +   '<button class="btn-outline" style="flex:1" data-act="team-worker-jie" data-name="' + esc(name) + '">借支/结算</button>'
-    +   '<button class="btn-outline" style="flex:1" data-act="team-worker-edit" data-name="' + esc(name) + '">编辑工人</button>'
-    + '</div>'
-    + '<div class="tbl-note">汇总为该工人累计（跨项目），不随下方类型筛选变化；点任意一行可修改或删除</div>'
-    + '<div class="tbl-chips">' + chips + '</div>'
-    + '<div class="tbl"><div class="tbl-head"><span>日期</span><span>类型</span><span>明细</span><span class="amt-h">金额</span></div>'
-    + (rows || '<div class="empty">' + (kind ? '该类型暂无记录' : '暂无记录，点右上记工添加') + '</div>')
-    + '</div><div style="height:16px"></div></div>';
-  $('#overlay').classList.add('show'); animateOverlayIfPending();
-  ui.overlay = 'worker-table';
-}
-/* 添加/编辑工人 sheet：姓名必填，工种备注与所属项目选填 */
-var workerEditName = null;
-function openWorkerSheet(editName) {
-  workerEditName = editName || null;
-  var projOpts = '<option value="">不指定项目</option>' + sortedProjects(state.projects).map(function (p) {
-    var sel = editName && (p.workers || []).indexOf(editName) >= 0;
-    return '<option value="' + p.id + '"' + (sel ? ' selected' : '') + '>' + esc(p.name)
-      + (p.type === 'team' ? '（班组）' : '') + '</option>';
-  }).join('');
-  openSheet(sheetHead(editName ? '编辑工人' : '添加工人')
-    + '<div class="sh-body">'
-    + '<div class="sheet-lab">工人姓名（必填）</div>'
-    + '<input id="worker-name" class="sheet-input" type="text" placeholder="如：张师傅" value="' + esc(editName || '') + '">'
-    + '<div class="sheet-lab">工种备注（选填）</div>'
-    + '<input id="worker-note" class="sheet-input" type="text" placeholder="如：木工、钢筋工" value="'
-    +   esc(editName ? workerNote(editName) : '') + '">'
-    + '<div class="sheet-lab">所属项目（选填，加入该项目工人名单）</div>'
-    + '<select id="worker-project" class="sheet-input">' + projOpts + '</select>'
-    + (editName ? '<button class="link-btn danger" data-act="team-worker-delete" data-name="' + esc(editName)
-        + '" style="margin-top:18px;font-size:15.5px">删除这个工人（只删名单，历史记录保留）</button>' : '')
-    + '</div>'
-    + '<div class="sh-foot"><button class="btn-primary" data-act="team-worker-save">'
-    +   (editName ? '保存' : '添加') + '</button></div>');
-  setTimeout(function () { var i = $('#worker-name'); if (i && !editName) i.focus(); }, 60);
-}
-function saveWorkerSheet() {
-  var name = ($('#worker-name').value || '').trim();

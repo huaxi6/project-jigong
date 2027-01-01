@@ -1,3 +1,73 @@
+  const shareBtn = await page.evaluate(() => { const b = document.querySelector('[data-act="share-month"]');
+    const cs = getComputedStyle(b), r = b.getBoundingClientRect();
+    return { txt: b.textContent.trim(), radius: cs.borderRadius, color: cs.color,
+      bg: cs.backgroundImage, h: r.height, right: r.right, iw: window.innerWidth,
+      top: r.top, ymTop: document.querySelector('.month-row .ym').getBoundingClientRect().top,
+      ymCx: (() => { const y = document.querySelector('.month-row .ym').getBoundingClientRect(); return y.left + y.width / 2; })() }; });
+  ok(shareBtn.txt.includes('导出 PDF') && shareBtn.radius === '16px' && shareBtn.color === 'rgb(255, 255, 255)'
+    && shareBtn.bg.includes('linear-gradient') && shareBtn.h >= 42 && shareBtn.h <= 48
+    && shareBtn.right <= shareBtn.iw && shareBtn.top < shareBtn.ymTop
+    && shareBtn.ymCx < shareBtn.iw / 2,
+    'v1.0.37 工业风导出按钮顶行右上+大字月份左排: ' + JSON.stringify(shareBtn));
+  const ind = await page.evaluate(() => {
+    const hz = document.querySelector('.ind-cal .hazard'), bd = document.querySelector('.ind-badge');
+    const card = document.querySelector('.ind-cal .blue-card'), proj = document.querySelector('.ind-cal .cal-proj-btn');
+    const today = document.querySelector('.ind-cal .cal-day.today'), sun = document.querySelector('.ind-cal .cal-day.sun .d');
+    if (!hz || !bd || !card) return null;
+    return { hazardBg: getComputedStyle(hz).backgroundImage, badge: bd.textContent.trim(),
+      cardBg: getComputedStyle(card).backgroundColor, amtColor: getComputedStyle(card.querySelector('.amt')).color,
+      projShadow: getComputedStyle(proj).boxShadow, todayBg: today ? getComputedStyle(today).backgroundImage : '',
+      sunColor: sun ? getComputedStyle(sun).color : '', starry: !!document.querySelector('.starry-deco') };
+  });
+  ok(ind && ind.hazardBg.includes('repeating-linear-gradient') && ind.badge === '项目记工'
+    && ind.cardBg === 'rgb(27, 27, 29)' && ind.projShadow.includes('4px 5px')
+    && ind.todayBg.includes('linear-gradient') && ind.sunColor === 'rgb(229, 72, 77)' && !ind.starry,
+    'v1.0.37 安全橙工业风日历: 警示条+黑徽章+黑卡+硬阴影+今日主题块+周日红: ' + JSON.stringify(ind));
+  await shot('86-industrial-calendar-light');
+  /* v1.0.32：点分享直接进选月份页，默认隐藏工资、默认选当前月 */
+  await page.evaluate(() => { window.__pdfShares = null;
+    window.AndroidBridge.sharePdfs = j => { window.__pdfShares = JSON.parse(j); }; });
+  await page.click('[data-act="share-month"]');
+  await page.waitForTimeout(350);
+  const psTxt = await text('#overlay');
+  ok(psTxt.includes('生成 PDF') && psTxt.includes('隐藏工资') && psTxt.includes('本月')
+    && psTxt.includes('近3月') && psTxt.includes('全年') && psTxt.includes('合并成一份 PDF')
+    && psTxt.includes('每月一份 PDF'), '分享直接进选月份页（无先选显示隐藏一步）');
+  ok(await page.evaluate(() =>
+    document.querySelector('[data-act="pdfshare-wage"][data-v="hide"]').classList.contains('on')
+    && !document.querySelector('[data-act="pdfshare-wage"][data-v="show"]').classList.contains('on')),
+    '默认隐藏工资态');
+  ok(!/¥\d/.test(psTxt) && psTxt.includes('不含工资'), '隐藏态摘要无金额');
+  ok(await page.evaluate(() => {
+    const now = new Date();
+    const sel = [...document.querySelectorAll('.ps-month.on')].map(b => b.dataset.v);
+    return sel.length === 1 && sel[0] === now.getFullYear() + '-' + (now.getMonth() + 1);
+  }), '默认只选当前月');
+  ok(!(await page.evaluate(() => window.__pdfShare)), '生成前不生成PDF');
+  await shot('71-pdfshare-hide');
+  /* 返回退回日历 */
+  await back();
+  await page.waitForTimeout(300);
+  ok(!(await overlayShown()), '返回键退回日历（选月份页逐层退）');
+  /* 切显示工资 + 生成单月 */
+  await page.click('[data-act="share-month"]');
+  await page.waitForTimeout(350);
+  ok(await page.evaluate(() =>
+    document.querySelector('[data-act="pdfshare-wage"][data-v="hide"]').classList.contains('on')),
+    '每次进入默认隐藏（不记住上次显示）');
+  await page.click('[data-act="pdfshare-wage"][data-v="show"]');
+  await page.waitForTimeout(250);
+  const psShowTxt = await text('#overlay');
+  ok(psShowTxt.includes('显示工资') && /工资合计 ¥/.test(psShowTxt), '显示态摘要带工资合计');
+  await shot('72-pdfshare-show');
+  await page.click('[data-act="pdfshare-gen"]');
+  await page.waitForTimeout(900);
+  const pdfShare = await page.evaluate(() => window.__pdfShare);
+  ok(!!pdfShare, '显示工资生成单月 PDF（原生桥 sharePdf）');
+  ok(/^测试-\d{4}年\d{1,2}月\.pdf$/.test(pdfShare.name) && !/显示|隐藏|工资|工地记工|项目记工/.test(pdfShare.name), '显示版PDF文件名只含项目月份无后缀: ' + pdfShare.name);
+  ok(!(await overlayShown()), '生成后回日历页');
+  const pdfBuf = Buffer.from(pdfShare.b64, 'base64');
+  ok(pdfBuf.subarray(0, 4).toString() === '%PDF', '样例PDF文件头 %PDF');
   ok(pdfBuf.length > 50000, '样例PDF大小合理: ' + pdfBuf.length + ' 字节');
   const pdfText = pdfBuf.toString('latin1');
   ok(/\/Count 1/.test(pdfText), '样例PDF单月整月一页共1页');
@@ -502,7 +572,7 @@
 
   /* ===== v1.0.11：主题设置 ===== */
   ok((await text('#page')).includes('主题设置'), '我的页有主题设置入口');
-  ok((await text('#page')).includes('经典蓝'), '主题入口显示当前主题经典蓝');
+  ok(await page.locator('.ind-dots .theme-dot').count() === 8 && await page.locator('.ind-dots .theme-dot.cur').count() === 1, '主题入口8色点+当前高亮');
   await page.click('[data-act="theme-open"]');
   await page.waitForTimeout(300);
   ok((await page.locator('.theme-item').count()) === 8, '主题选择共8种');
@@ -514,13 +584,13 @@
     await page.waitForTimeout(180);
     const got = await page.evaluate(() => ({
       v: getComputedStyle(document.documentElement).getPropertyValue('--primary').trim(),
-      avatar: getComputedStyle(document.querySelector('.avatar')).backgroundColor,
+      avatar: getComputedStyle(document.querySelector('.avatar')).borderTopColor,
       tick: !!document.querySelector('.theme-item.on .tick'),
       saved: JSON.parse(localStorage.getItem('jigong_v1')).theme
     }));
     const rgb = 'rgb(' + [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(', ') + ')';
     ok(got.v === hex && got.avatar === rgb && got.tick && got.saved === tid,
-      '切换主题 ' + tid + ' 主色生效并保存: ' + JSON.stringify(got));
+      '切换主题 ' + tid + ' 主色生效头像圈跟随并保存: ' + JSON.stringify(got));
   }
   /* 语义色不随主题变（当前为深灰黑主题） */
   const sem = await page.evaluate(() => {
@@ -561,12 +631,13 @@
   await page.click('[data-act="tab"][data-tab="calendar"]');
   await page.waitForTimeout(300);
   const greenCal = await page.evaluate(() => ({
-    card: getComputedStyle(document.querySelector('.blue-card')).backgroundImage,
+    card: getComputedStyle(document.querySelector('.blue-card')).backgroundColor,
+    amt: getComputedStyle(document.querySelector('.blue-card .amt')).color,
     plus: getComputedStyle(document.querySelector('#tabbar .plus')).backgroundImage,
     tabOn: getComputedStyle(document.querySelector('#tabbar .tab-btn.on')).color
   }));
-  ok(greenCal.card.includes('8, 122, 60') && greenCal.plus.includes('8, 122, 60'),
-    '绿主题日历卡与加号按钮变绿: ' + greenCal.card);
+  ok(greenCal.card === 'rgb(27, 27, 29)' && greenCal.amt === 'rgb(29, 185, 84)' && greenCal.plus.includes('8, 122, 60'),
+    '绿主题黑卡版式固定金额与加号变绿: ' + JSON.stringify(greenCal));
   ok(greenCal.tabOn === 'rgb(8, 122, 60)', '绿主题底栏选中变绿');
   await shot('35-calendar-green');
   /* 优雅紫 + 刷新持久化 + PDF 表头跟随 */
@@ -584,193 +655,3 @@
     '刷新后主题保留优雅紫');
   const pdfPixel = await page.evaluate(() => {
     const cv = window.__jigongPdf.drawReportPages(window.__jigongPdf.buildCalendarReport(true))[0];
-    const d = cv.getContext('2d').getImageData(620, 7, 1, 1).data;
-    return [d[0], d[1], d[2]];
-  });
-  ok(Math.abs(pdfPixel[0] - 109) < 12 && Math.abs(pdfPixel[1] - 61) < 12 && Math.abs(pdfPixel[2] - 240) < 12,
-    'PDF顶部/表头跟随紫主题: rgb(' + pdfPixel.join(',') + ')');
-  await shot('36-calendar-purple');
-  /* 旧备份无主题字段 -> 默认经典蓝 */
-  await page.evaluate(() => {
-    const s = JSON.parse(localStorage.getItem('jigong_v1'));
-    delete s.theme;
-    localStorage.setItem('jigong_v1', JSON.stringify(s));
-  });
-  await page.reload();
-  await page.waitForTimeout(500);
-  ok((await page.evaluate(() =>
-    getComputedStyle(document.documentElement).getPropertyValue('--primary').trim())) === '#118bff',
-    '无主题字段旧数据默认经典蓝');
-
-  const openBackupSettings = async (pg) => { pg = pg || page;
-    await pg.click('[data-act="backup-settings-open"]'); await pg.waitForTimeout(350); };
-  const closeBackupSettings = async (pg) => { pg = pg || page;
-    await pg.evaluate(() => window.handleBack()); await pg.waitForTimeout(450); };
-
-  /* ===== v1.0.15 自动备份防丢 ===== */
-  await page.click('[data-act="tab"][data-tab="mine"]');
-  await page.waitForTimeout(300);
-  const mineTxt = await text('#page');
-  ok((await page.title()) === '项目记工', 'app 更名为项目记工');
-  ok(mineTxt.includes('备份设置') && !mineTxt.includes('导出备份')
-    && !mineTxt.includes('从自动备份恢复'), '我的页只显示备份设置一项');
-  await openBackupSettings();
-  const bkTxt = await text('#overlay');
-  const bkIcons = await page.evaluate(() => document.querySelectorAll('#overlay .bk-ico').length);
-  ok(['导出备份','导入备份','自动备份','备份位置','从自动备份恢复'].every(t => bkTxt.includes(t))
-    && bkTxt.includes('把备份文件发到微信或保存') && bkTxt.includes('用自动备份覆盖当前数据')
-    && bkIcons === 5, '备份设置二级页五项彩色图标+说明: icons=' + bkIcons);
-  await shot('68-backup-settings-light');
-  await page.evaluate(() => {
-    window.__abCapture = null;
-    window.AndroidBridge = {
-      getVersion: () => '1.0.15', getUpdateSource: () => '', setUpdateUiOpen: () => {},
-      autoBackup: (name, text) => { window.__abCapture = { name, text };
-        setTimeout(() => window.__autoBackupResult(true), 30); },
-      readAutoBackup: () => window.__abCapture ? window.__abCapture.text : ''
-    };
-  });
-  await page.click('[data-act="auto-backup-now"]');
-  await page.waitForTimeout(400);
-  const ab = await page.evaluate(() => {
-    const cap = window.__abCapture;
-    const data = cap ? JSON.parse(cap.text) : null;
-    return { name: cap && cap.name, projects: data && data.projects.length,
-      records: data && data.records.length, theme: data && data.theme,
-      status: document.querySelector('#overlay').textContent.includes('上次备份')
-        && document.querySelector('#page').textContent.includes('上次自动备份') };
-  });
-  ok(ab.name === '记工自动备份.json' && ab.projects >= 1 && ab.records >= 1 && ab.theme,
-    '手动自动备份内容完整（含项目/记录/主题）: ' + JSON.stringify(ab));
-  ok(ab.status, '二级页状态与我的页入口均显示上次自动备份时间');
-  await shot('41-mine-autobackup');
-  /* 数据变更防抖约2秒后自动备份更新 */
-  await page.evaluate(() => { window.__abCapture = null; });
-  await closeBackupSettings();
-  ok(!(await page.evaluate(() => document.getElementById('overlay').classList.contains('show'))), '备份设置返回逐层退回我的页');
-  await page.click('[data-act="toggle-role"]');
-  await page.waitForTimeout(2600);
-  const ab2 = await page.evaluate(() => window.__abCapture
-    ? JSON.parse(window.__abCapture.text).role : null);
-  ok(ab2 === 'leader', '数据变更后自动备份触发且内容为最新: role=' + ab2);
-  await page.click('[data-act="toggle-role"]');
-  await page.waitForTimeout(300);
-  /* 双键冗余：主键写坏自动回退备份键 */
-  const goodState = await page.evaluate(() => localStorage.getItem('jigong_v1'));
-  ok(await page.evaluate(() => localStorage.getItem('jigong_v1_bak')
-    === localStorage.getItem('jigong_v1')), '本地双份冗余备份键与主键一致');
-  await page.evaluate(() => localStorage.setItem('jigong_v1', '损坏{{{'));
-  await page.reload();
-  await page.waitForTimeout(600);
-  const recovered = await page.evaluate(() => {
-    try { const s = JSON.parse(localStorage.getItem('jigong_v1'));
-      return s.projects.length >= 1 && s.records.length >= 1; } catch (e) { return false; }
-  });
-  ok(recovered, '主键损坏自动回退备份键并修复主键');
-  /* 从自动备份恢复：二次确认后覆盖 */
-  await page.click('[data-act="tab"][data-tab="mine"]');
-  await page.waitForTimeout(300);
-  await page.evaluate((good) => {
-    const s = JSON.parse(good); s.nickname = '恢复测试'; s.theme = 'green';
-    window.__abCapture = { name: '记工自动备份.json', text: JSON.stringify(s) };
-    window.AndroidBridge = {
-      getVersion: () => '1.0.15', getUpdateSource: () => '', setUpdateUiOpen: () => {},
-      autoBackup: (name, text) => { window.__abCapture = { name, text };
-        setTimeout(() => window.__autoBackupResult(true), 30); },
-      readAutoBackup: () => window.__abCapture.text
-    };
-  }, goodState);
-  await openBackupSettings();
-  await page.click('[data-act="restore-auto-backup"]');
-  await page.waitForTimeout(350);
-  const restoreSheet = await text('#sheet');
-  ok(restoreSheet.includes('覆盖当前数据') && restoreSheet.includes('确定恢复'),
-    '恢复前二次确认提示覆盖');
-  await page.click('[data-act="confirm-ok"]');
-  await page.waitForTimeout(500);
-  ok((await text('#page')).includes('恢复测试'), '从自动备份恢复成功（昵称/数据还原）');
-  /* 双键全坏+有自动备份记录：启动弹引导恢复，不静默覆盖 */
-  await page.evaluate(() => {
-    localStorage.setItem('jigong_v1', '坏');
-    localStorage.setItem('jigong_v1_bak', '坏');
-  });
-  await page.reload();
-  await page.waitForTimeout(600);
-  const lostSheet = await text('#sheet');
-  ok(lostSheet.includes('数据可能丢失') && lostSheet.includes('去恢复'),
-    '本地数据全坏时启动弹提示引导恢复');
-  await page.evaluate((good) => {
-    localStorage.setItem('jigong_v1', good);
-    localStorage.setItem('jigong_v1_bak', good);
-  }, goodState);
-  await page.reload();
-  await page.waitForTimeout(600);
-  ok(!(await page.evaluate(() =>
-    document.querySelector('#sheet').classList.contains('show'))),
-    '数据恢复后启动不再弹丢失提示');
-
-  /* ===== 自定义备份位置（v1.0.24 选文件保存位置，假桥模拟） ===== */
-  await page.click('[data-act="tab"][data-tab="mine"]');
-  await page.waitForTimeout(300);
-  ok((await text('#page')).includes('备份设置')
-    && (await text('#page')).includes('上次自动备份'), '我的页备份设置入口显示上次自动备份时间');
-  await openBackupSettings();
-  ok((await text('#overlay')).includes('备份位置')
-    && (await text('#overlay')).includes('下载文件夹 / 记工自动备份.json'),
-    '备份设置页备份位置行默认显示下载文件夹');
-  const installFakeBridge = () => page.evaluate(() => {
-    window.__fileCapture = null; window.__dirCapture = null;
-    window.AndroidBridge = {
-      getVersion: () => '1.0.26', getUpdateSource: () => '', setUpdateUiOpen: () => {},
-      listStorageDir: (path) => JSON.stringify(
-        !path || path === '/storage/emulated/0'
-          ? { path: '/storage/emulated/0', parent: '', needPermission: false,
-              dirs: [{ name: 'Download', path: '/storage/emulated/0/Download' },
-                     { name: 'Tencent', path: '/storage/emulated/0/Tencent' },
-                     { name: 'Documents', path: '/storage/emulated/0/Documents' }] }
-          : { path, parent: path.split('/').slice(0, -1).join('/'), needPermission: false,
-              dirs: path.endsWith('/Tencent') ? [{ name: 'MicroMsg', path: path + '/MicroMsg' }] : [] }),
-      makeStorageDir: (parent, name) => { window.__mkdir = parent + '/' + name; return true; },
-      requestAllFilesAccess: () => { window.__grantAsked = true; },
-      autoBackupToPath: (dir, name, text) => {
-        window.__pathCapture = { dir, name, text };
-        setTimeout(() => window.__autoBackupResult(true, dir, false), 30);
-      },
-      readAutoBackupFromPath: () => {
-        const s = JSON.parse(localStorage.getItem('jigong_v1'));
-        s.nickname = '任意位置恢复'; return JSON.stringify(s);
-      },
-      pickBackupFile: () => setTimeout(
-        () => window.__backupFilePicked('content://doc/backup-file', '记工自动备份.json'), 30),
-      autoBackupToFile: (uri, name, text) => {
-        window.__fileCapture = { uri, name, text };
-        setTimeout(() => window.__autoBackupResult(true, '记工自动备份.json', false), 30);
-      },
-      readAutoBackupFromFile: () => {
-        const s = JSON.parse(localStorage.getItem('jigong_v1'));
-        s.nickname = '文件恢复'; return JSON.stringify(s);
-      },
-      pickBackupDir: () => setTimeout(
-        () => window.__backupDirPicked('content://tree/test-dir', '记工备份'), 30),
-      autoBackupToDir: (uri, name, text) => {
-        window.__dirCapture = { uri, name, text };
-        setTimeout(() => window.__autoBackupResult(true, '记工备份', false), 30);
-      },
-      readAutoBackupFromDir: () => {
-        const s = JSON.parse(localStorage.getItem('jigong_v1'));
-        s.nickname = '旧文件夹恢复'; return JSON.stringify(s);
-      },
-      autoBackup: (name, text) => setTimeout(
-        () => window.__autoBackupResult(true, '下载文件夹', false), 30),
-      readAutoBackup: () => {
-        const s = JSON.parse(localStorage.getItem('jigong_v1'));
-        s.nickname = '下载回退'; return JSON.stringify(s);
-      }
-    };
-  });
-  await installFakeBridge();
-  await page.click('[data-act="backup-dir-open"]');
-  await page.waitForTimeout(300);
-  const dirSheet = await text('#sheet');
-  ok(dirSheet.includes('备份位置') && dirSheet.includes('选择任意文件夹')
-    && dirSheet.includes('使用默认下载文件夹'),

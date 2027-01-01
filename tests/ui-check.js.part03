@@ -1,3 +1,193 @@
+    const d = cv.getContext('2d').getImageData(620, 7, 1, 1).data;
+    return [d[0], d[1], d[2]];
+  });
+  ok(Math.abs(pdfPixel[0] - 109) < 12 && Math.abs(pdfPixel[1] - 61) < 12 && Math.abs(pdfPixel[2] - 240) < 12,
+    'PDF顶部/表头跟随紫主题: rgb(' + pdfPixel.join(',') + ')');
+  await shot('36-calendar-purple');
+  /* 旧备份无主题字段 -> 默认经典蓝 */
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('jigong_v1'));
+    delete s.theme;
+    localStorage.setItem('jigong_v1', JSON.stringify(s));
+  });
+  await page.reload();
+  await page.waitForTimeout(500);
+  ok((await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--primary').trim())) === '#118bff',
+    '无主题字段旧数据默认经典蓝');
+
+  const openBackupSettings = async (pg) => { pg = pg || page;
+    await pg.click('[data-act="backup-settings-open"]'); await pg.waitForTimeout(350); };
+  const closeBackupSettings = async (pg) => { pg = pg || page;
+    await pg.evaluate(() => window.handleBack()); await pg.waitForTimeout(450); };
+
+  /* ===== v1.0.15 自动备份防丢 ===== */
+  await page.click('[data-act="tab"][data-tab="mine"]');
+  await page.waitForTimeout(300);
+  const mineTxt = await text('#page');
+  ok((await page.title()) === '项目记工', 'app 更名为项目记工');
+  ok(mineTxt.includes('备份设置') && !mineTxt.includes('导出备份')
+    && !mineTxt.includes('从自动备份恢复'), '我的页只显示备份设置一项');
+  await openBackupSettings();
+  const bkTxt = await text('#overlay');
+  const bkIcons = await page.evaluate(() => document.querySelectorAll('#overlay .bk-ico').length);
+  ok(['导出备份','导入备份','自动备份','备份位置','从自动备份恢复'].every(t => bkTxt.includes(t))
+    && bkTxt.includes('把备份文件发到微信或保存') && bkTxt.includes('用自动备份覆盖当前数据')
+    && bkIcons === 5, '备份设置二级页五项彩色图标+说明: icons=' + bkIcons);
+  await shot('68-backup-settings-light');
+  await page.evaluate(() => {
+    window.__abCapture = null;
+    window.AndroidBridge = {
+      getVersion: () => '1.0.15', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      autoBackup: (name, text) => { window.__abCapture = { name, text };
+        setTimeout(() => window.__autoBackupResult(true), 30); },
+      readAutoBackup: () => window.__abCapture ? window.__abCapture.text : ''
+    };
+  });
+  await page.click('[data-act="auto-backup-now"]');
+  await page.waitForTimeout(400);
+  const ab = await page.evaluate(() => {
+    const cap = window.__abCapture;
+    const data = cap ? JSON.parse(cap.text) : null;
+    return { name: cap && cap.name, projects: data && data.projects.length,
+      records: data && data.records.length, theme: data && data.theme,
+      status: document.querySelector('#overlay').textContent.includes('上次备份')
+        && document.querySelector('#page').textContent.includes('上次自动备份') };
+  });
+  ok(ab.name === '记工自动备份.json' && ab.projects >= 1 && ab.records >= 1 && ab.theme,
+    '手动自动备份内容完整（含项目/记录/主题）: ' + JSON.stringify(ab));
+  ok(ab.status, '二级页状态与我的页入口均显示上次自动备份时间');
+  await shot('41-mine-autobackup');
+  /* 数据变更防抖约2秒后自动备份更新 */
+  await page.evaluate(() => { window.__abCapture = null; });
+  await closeBackupSettings();
+  ok(!(await page.evaluate(() => document.getElementById('overlay').classList.contains('show'))), '备份设置返回逐层退回我的页');
+  await page.click('[data-act="toggle-role"]');
+  await page.waitForTimeout(2600);
+  const ab2 = await page.evaluate(() => window.__abCapture
+    ? JSON.parse(window.__abCapture.text).role : null);
+  ok(ab2 === 'leader', '数据变更后自动备份触发且内容为最新: role=' + ab2);
+  await page.click('[data-act="toggle-role"]');
+  await page.waitForTimeout(300);
+  /* 双键冗余：主键写坏自动回退备份键 */
+  const goodState = await page.evaluate(() => localStorage.getItem('jigong_v1'));
+  ok(await page.evaluate(() => localStorage.getItem('jigong_v1_bak')
+    === localStorage.getItem('jigong_v1')), '本地双份冗余备份键与主键一致');
+  await page.evaluate(() => localStorage.setItem('jigong_v1', '损坏{{{'));
+  await page.reload();
+  await page.waitForTimeout(600);
+  const recovered = await page.evaluate(() => {
+    try { const s = JSON.parse(localStorage.getItem('jigong_v1'));
+      return s.projects.length >= 1 && s.records.length >= 1; } catch (e) { return false; }
+  });
+  ok(recovered, '主键损坏自动回退备份键并修复主键');
+  /* 从自动备份恢复：二次确认后覆盖 */
+  await page.click('[data-act="tab"][data-tab="mine"]');
+  await page.waitForTimeout(300);
+  await page.evaluate((good) => {
+    const s = JSON.parse(good); s.nickname = '恢复测试'; s.theme = 'green';
+    window.__abCapture = { name: '记工自动备份.json', text: JSON.stringify(s) };
+    window.AndroidBridge = {
+      getVersion: () => '1.0.15', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      autoBackup: (name, text) => { window.__abCapture = { name, text };
+        setTimeout(() => window.__autoBackupResult(true), 30); },
+      readAutoBackup: () => window.__abCapture.text
+    };
+  }, goodState);
+  await openBackupSettings();
+  await page.click('[data-act="restore-auto-backup"]');
+  await page.waitForTimeout(350);
+  const restoreSheet = await text('#sheet');
+  ok(restoreSheet.includes('覆盖当前数据') && restoreSheet.includes('确定恢复'),
+    '恢复前二次确认提示覆盖');
+  await page.click('[data-act="confirm-ok"]');
+  await page.waitForTimeout(500);
+  ok((await text('#page')).includes('恢复测试'), '从自动备份恢复成功（昵称/数据还原）');
+  /* 双键全坏+有自动备份记录：启动弹引导恢复，不静默覆盖 */
+  await page.evaluate(() => {
+    localStorage.setItem('jigong_v1', '坏');
+    localStorage.setItem('jigong_v1_bak', '坏');
+  });
+  await page.reload();
+  await page.waitForTimeout(600);
+  const lostSheet = await text('#sheet');
+  ok(lostSheet.includes('数据可能丢失') && lostSheet.includes('去恢复'),
+    '本地数据全坏时启动弹提示引导恢复');
+  await page.evaluate((good) => {
+    localStorage.setItem('jigong_v1', good);
+    localStorage.setItem('jigong_v1_bak', good);
+  }, goodState);
+  await page.reload();
+  await page.waitForTimeout(600);
+  ok(!(await page.evaluate(() =>
+    document.querySelector('#sheet').classList.contains('show'))),
+    '数据恢复后启动不再弹丢失提示');
+
+  /* ===== 自定义备份位置（v1.0.24 选文件保存位置，假桥模拟） ===== */
+  await page.click('[data-act="tab"][data-tab="mine"]');
+  await page.waitForTimeout(300);
+  ok((await text('#page')).includes('备份设置')
+    && (await text('#page')).includes('上次自动备份'), '我的页备份设置入口显示上次自动备份时间');
+  await openBackupSettings();
+  ok((await text('#overlay')).includes('备份位置')
+    && (await text('#overlay')).includes('下载文件夹 / 记工自动备份.json'),
+    '备份设置页备份位置行默认显示下载文件夹');
+  const installFakeBridge = () => page.evaluate(() => {
+    window.__fileCapture = null; window.__dirCapture = null;
+    window.AndroidBridge = {
+      getVersion: () => '1.0.26', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      listStorageDir: (path) => JSON.stringify(
+        !path || path === '/storage/emulated/0'
+          ? { path: '/storage/emulated/0', parent: '', needPermission: false,
+              dirs: [{ name: 'Download', path: '/storage/emulated/0/Download' },
+                     { name: 'Tencent', path: '/storage/emulated/0/Tencent' },
+                     { name: 'Documents', path: '/storage/emulated/0/Documents' }] }
+          : { path, parent: path.split('/').slice(0, -1).join('/'), needPermission: false,
+              dirs: path.endsWith('/Tencent') ? [{ name: 'MicroMsg', path: path + '/MicroMsg' }] : [] }),
+      makeStorageDir: (parent, name) => { window.__mkdir = parent + '/' + name; return true; },
+      requestAllFilesAccess: () => { window.__grantAsked = true; },
+      autoBackupToPath: (dir, name, text) => {
+        window.__pathCapture = { dir, name, text };
+        setTimeout(() => window.__autoBackupResult(true, dir, false), 30);
+      },
+      readAutoBackupFromPath: () => {
+        const s = JSON.parse(localStorage.getItem('jigong_v1'));
+        s.nickname = '任意位置恢复'; return JSON.stringify(s);
+      },
+      pickBackupFile: () => setTimeout(
+        () => window.__backupFilePicked('content://doc/backup-file', '记工自动备份.json'), 30),
+      autoBackupToFile: (uri, name, text) => {
+        window.__fileCapture = { uri, name, text };
+        setTimeout(() => window.__autoBackupResult(true, '记工自动备份.json', false), 30);
+      },
+      readAutoBackupFromFile: () => {
+        const s = JSON.parse(localStorage.getItem('jigong_v1'));
+        s.nickname = '文件恢复'; return JSON.stringify(s);
+      },
+      pickBackupDir: () => setTimeout(
+        () => window.__backupDirPicked('content://tree/test-dir', '记工备份'), 30),
+      autoBackupToDir: (uri, name, text) => {
+        window.__dirCapture = { uri, name, text };
+        setTimeout(() => window.__autoBackupResult(true, '记工备份', false), 30);
+      },
+      readAutoBackupFromDir: () => {
+        const s = JSON.parse(localStorage.getItem('jigong_v1'));
+        s.nickname = '旧文件夹恢复'; return JSON.stringify(s);
+      },
+      autoBackup: (name, text) => setTimeout(
+        () => window.__autoBackupResult(true, '下载文件夹', false), 30),
+      readAutoBackup: () => {
+        const s = JSON.parse(localStorage.getItem('jigong_v1'));
+        s.nickname = '下载回退'; return JSON.stringify(s);
+      }
+    };
+  });
+  await installFakeBridge();
+  await page.click('[data-act="backup-dir-open"]');
+  await page.waitForTimeout(300);
+  const dirSheet = await text('#sheet');
+  ok(dirSheet.includes('备份位置') && dirSheet.includes('选择任意文件夹')
+    && dirSheet.includes('使用默认下载文件夹'),
     '备份位置 sheet 含选择任意文件夹/恢复默认');
   ok(dirSheet.includes('记工自动备份.json') && dirSheet.includes('任意位置')
     && dirSheet.includes('微信目录') && dirSheet.includes('所有文件访问'),
@@ -499,259 +689,3 @@
     '工人PDF不显示借支、隐藏版无金额');
   fs.writeFileSync(path.join(DIR, wrep.filename), Buffer.from(wrep.b64, 'base64'));
   console.log('工人PDF样例已生成', wrep.filename);
-  /* 返回回班组总览 */
-  await page.evaluate(() => window.handleBack());
-  await page.waitForTimeout(300);
-  ok((await text('#page')).includes('班组管理')
-    && await page.locator('#overlay.show').count() === 0, '工人日历返回回班组总览');
-  /* 点日期记工：预选项目+工人+日期，保存后回日历刷新 */
-  await page.click('.worker-card[data-name="李师傅"] [data-act="team-worker-record"]');
-  await page.waitForTimeout(400);
-  wcalTxt = await text('#overlay');
-  ok(wcalTxt.includes('银川1') && wcalTxt.includes('李师傅') && wcalTxt.includes('上班 1 个工'),
-    '李师傅日历蓝卡只算本人');
-  await page.click('#overlay .cal-day[data-date="' + todayS + '"]');
-  await page.waitForTimeout(350);
-  ok((await text('#sheet')).includes('李师傅'), '点日期查看当天该工人记录');
-  await page.click('[data-act="wcal-day-record"]');
-  await page.waitForTimeout(400);
-  const formTxt = await text('#overlay');
-  ok(formTxt.includes('银川1') && formTxt.includes('李师傅'), '记工表单预选项目+工人');
-  await page.click('[data-act="form-save"]');
-  await page.waitForTimeout(500);
-  wcalTxt = await text('#overlay');
-  ok(wcalTxt.includes('李师傅') && wcalTxt.includes('1000') && wcalTxt.includes('上班 2 个工'),
-    '记工保存后回工人日历且数据刷新1000/2个工: ' + wcalTxt.slice(0, 200));
-  await page.evaluate(() => window.handleBack());
-  await page.waitForTimeout(300);
-  ok((await text('#page')).includes('班组管理'), '工人日历返回总览同步');
-  /* 工人搜索 v1.0.18：总览即时过滤（姓名/工种），不影响总览数字 */
-  await page.fill('#team-search', '张');
-  await page.waitForTimeout(300);
-  ok(await page.locator('.worker-card').count() === 1
-    && (await text('#team-worker-list')).includes('张师傅')
-    && !(await text('#team-worker-list')).includes('李师傅'), '总览搜索姓名只剩张师傅');
-  ok((await text('#page')).includes('¥6360'), '总览搜索不影响总工钱数字');
-  await shot('47-team-search');
-  await page.fill('#team-search', '木工');
-  await page.waitForTimeout(300);
-  ok(await page.locator('.worker-card').count() === 1, '总览搜索工种备注木工命中张师傅');
-  await page.fill('#team-search', '不存在的人');
-  await page.waitForTimeout(300);
-  ok((await text('#team-worker-list')).includes('没找到这个工人')
-    && await page.locator('.worker-card').count() === 0, '总览搜索无结果提示');
-  await page.fill('#team-search', '');
-  await page.waitForTimeout(300);
-  ok(await page.locator('.worker-card').count() === 5, '总览清空搜索恢复全部工人');
-  /* 批量记工搜索：全选只选搜索结果，勾选保留 */
-  await page.click('[data-act="batch-open"]');
-  await page.waitForTimeout(400);
-  await page.fill('#batch-search', '王');
-  await page.waitForTimeout(300);
-  ok(await page.locator('#batch-worker-list .batch-check').count() === 1
-    && (await text('#batch-worker-list')).includes('王强'), '批量记工搜索只剩王强');
-  await page.click('[data-act="batch-all"]');
-  await page.waitForTimeout(300);
-  ok((await text('#sheet')).includes('已选 1/5'), '批量记工全选只选当前搜索结果');
-  await page.fill('#batch-search', '');
-  await page.waitForTimeout(300);
-  ok(await page.locator('#batch-worker-list .batch-check').count() === 5
-    && await page.locator('#batch-worker-list .batch-check.on').count() === 1
-    && (await text('#sheet')).includes('已选 1/5'), '批量记工清空搜索勾选保留');
-  await page.fill('#batch-search', '查无此人');
-  await page.waitForTimeout(300);
-  ok((await text('#batch-worker-list')).includes('没找到这个工人'), '批量记工搜索无结果提示');
-  await page.click('#sheet [data-act="close-sheet"]');
-  await page.waitForTimeout(300);
-
-  /* 批量生成多人员工 PDF v1.0.18（班组长模式，默认不勾选） */
-  ok(await page.locator('[data-act="batch-pdf-open"]').count() === 1
-    && await page.locator('[data-act="batch-open"]').count() === 1,
-    '班组管理页有批量记工与批量生成PDF并排入口');
-  await page.evaluate(() => {
-    window.__batchPdfShares = []; window.__singlePdfShares = []; window.__batchPdfFiles = [];
-    window.__toastLog = [];
-    new MutationObserver(() => {
-      const t = document.getElementById('toast').textContent;
-      if (t && window.__toastLog[window.__toastLog.length - 1] !== t) window.__toastLog.push(t);
-    }).observe(document.getElementById('toast'), { childList: true, characterData: true, subtree: true });
-    window.AndroidBridge = {
-      sharePdf: (name, b64) => { window.__singlePdfShares.push({ name, len: b64.length }); },
-      sharePdfs: json => {
-        window.__batchPdfFiles = JSON.parse(json);
-        window.__batchPdfShares.push(window.__batchPdfFiles.map(f =>
-          ({ name: f.name, len: f.base64.length, head: f.base64.slice(0, 8) })));
-      }
-    };
-  });
-  await page.click('[data-act="batch-pdf-open"]');
-  await page.waitForTimeout(400);
-  let bpdfTxt = await text('#sheet');
-  ok(bpdfTxt.includes('批量生成 PDF') && bpdfTxt.includes('已选 0/5') && bpdfTxt.includes('先选工人'),
-    '批量PDF sheet打开默认不勾选: ' + bpdfTxt.slice(0, 160));
-  ok(await page.locator('[data-act="bpdf-generate"]').isDisabled(), '批量PDF未选工人生成按钮禁用');
-  ok(bpdfTxt.includes('张师傅') && bpdfTxt.includes('本月 3 个工') && bpdfTxt.includes('显示工资')
-    && bpdfTxt.includes('隐藏工资'), '批量PDF工人带本月个工摘要与工资显示选择');
-  await shot('46-batch-pdf-sheet');
-  /* 批量PDF搜索：过滤、勾选保留、已选按全部勾选计 */
-  await page.fill('#bpdf-search', '刘');
-  await page.waitForTimeout(300);
-  ok(await page.locator('#bpdf-worker-list .batch-check').count() === 1
-    && (await text('#bpdf-worker-list')).includes('刘洋'), '批量PDF搜索只剩刘洋');
-  await page.click('#bpdf-worker-list .batch-check[data-name="刘洋"]');
-  await page.waitForTimeout(300);
-  ok((await text('#sheet')).includes('已选 1/5')
-    && (await text('#sheet')).includes('生成 1 份 PDF'), '批量PDF搜索中勾选计数正确');
-  await page.fill('#bpdf-search', '');
-  await page.waitForTimeout(300);
-  ok(await page.locator('#bpdf-worker-list .batch-check').count() === 5
-    && await page.locator('#bpdf-worker-list .batch-check.on').count() === 1,
-    '批量PDF清空搜索勾选保留');
-  await page.click('[data-act="bpdf-toggle-worker"][data-name="刘洋"]');
-  await page.waitForTimeout(300);
-  ok((await text('#sheet')).includes('已选 0/5'), '批量PDF取消勾选回0');
-  /* 项目/月份切换摘要随之变化（v1.0.36 星轨选择器，无原生弹窗） */
-  ok(await page.locator('#sheet select').count() === 0, '批量PDF无系统原生项目/月份弹窗控件');
-  await page.click('[data-act="bpdf-project-open"]');
-  await page.waitForTimeout(300);
-  await page.click('#sheet .bp-proj-item[data-v="tp2"]');
-  await page.waitForTimeout(300);
-  bpdfTxt = await text('#sheet');
-  ok(bpdfTxt.includes('本月 2 个工 · 加班 6 小时'), '批量PDF切项目工地B摘要更新（王强）');
-  await page.click('[data-act="bpdf-project-open"]');
-  await page.waitForTimeout(300);
-  await page.click('#sheet .bp-proj-item[data-v="tp1"]');
-  await page.waitForTimeout(300);
-  await page.click('[data-act="bpdf-month-open"]');
-  await page.waitForTimeout(350);
-  ok(await page.locator('#sheet.bp-night .bp-month').count() === 12
-    && (await text('#sheet')).includes('批量生成 PDF · 选择月份')
-    && (await text('#sheet')).includes('项目：银川1'),
-    '月份选择器星轨抽屉：12月网格+项目chip');
-  const futureMonths = await page.evaluate(() => {
-    const now = new Date();
-    return [...document.querySelectorAll('#sheet .bp-month')]
-      .filter(b => Number(b.dataset.v) > now.getMonth() + 1)
-      .every(b => b.disabled);
-  });
-  ok(futureMonths, '月份选择器未来月份置灰不可选');
-  await shot('84-batch-month-picker');
-  await page.evaluate(() => window.handleBack());
-  await page.waitForTimeout(300);
-  ok((await text('#sheet')).includes('批量生成 PDF'), '月份选择器返回逐层回批量PDF');
-  await page.click('[data-act="bpdf-month-open"]');
-  await page.waitForTimeout(300);
-  const prevM = nowW.getMonth() === 0 ? 12 : nowW.getMonth();
-  if (nowW.getMonth() === 0) { await page.click('[data-act="bp-month-prev"]'); await page.waitForTimeout(250); }
-  await page.click('#sheet .bp-month[data-v="' + prevM + '"]');
-  await page.waitForTimeout(250);
-  await page.click('[data-act="bp-month-ok"]');
-  await page.waitForTimeout(300);
-  bpdfTxt = await text('#sheet');
-  ok(bpdfTxt.includes('本月 0 个工'), '批量PDF切上月摘要更新');
-  await page.click('[data-act="bpdf-month-open"]');
-  await page.waitForTimeout(300);
-  if (nowW.getMonth() === 0) { await page.click('[data-act="bp-month-next"]'); await page.waitForTimeout(250); }
-  await page.click('#sheet .bp-month[data-v="' + (nowW.getMonth() + 1) + '"]');
-  await page.waitForTimeout(250);
-  await page.click('[data-act="bp-month-ok"]');
-  await page.waitForTimeout(300);
-  /* 全选/反选 */
-  await page.click('[data-act="bpdf-all"]');
-  await page.waitForTimeout(300);
-  bpdfTxt = await text('#sheet');
-  ok(bpdfTxt.includes('已选 5/5') && bpdfTxt.includes('生成 5 份 PDF')
-    && !(await page.locator('[data-act="bpdf-generate"]').isDisabled()), '批量PDF全选后生成按钮可用');
-  await page.click('[data-act="bpdf-invert"]');
-  await page.waitForTimeout(300);
-  ok((await text('#sheet')).includes('已选 0/5')
-    && await page.locator('[data-act="bpdf-generate"]').isDisabled(), '批量PDF反选回0禁用');
-  await page.click('[data-act="bpdf-all"]');
-  await page.waitForTimeout(300);
-  await page.click('[data-act="bpdf-generate"]');
-  await page.waitForFunction(() => window.__batchPdfShares.length === 1, null, { timeout: 20000 });
-  await page.waitForTimeout(300);
-  const bshare = await page.evaluate(() => ({
-    files: window.__batchPdfShares[0], singles: window.__singlePdfShares.length,
-    toastLog: window.__toastLog, toast: document.getElementById('toast').textContent }));
-  const ymLab = nowW.getFullYear() + '年' + (nowW.getMonth() + 1) + '月';
-  ok(bshare.files.length === 5 && bshare.singles === 0, '批量PDF多选走多文件分享桥sharePdfs共5份');
-  ok(['张师傅', '李师傅', '王强', '刘洋', '陈亮'].every(n =>
-      bshare.files.some(f => f.name === '银川1-' + n + '-' + ymLab + '.pdf')),
-    '批量PDF文件名逐人项目-姓名-月份: ' + bshare.files.map(f => f.name).join(','));
-  ok(bshare.files.every(f => f.head.startsWith('JVBERi') && f.len > 10000), '批量PDF每份均为有效PDF字节');
-  ok(bshare.toastLog.some(t => t.includes('正在生成')), '批量PDF生成过程有进度提示: ' + bshare.toastLog.join(' | '));
-  ok(bshare.toast.includes('已生成 5 份 PDF'), '批量PDF完成报告份数: ' + bshare.toast);
-  /* 抽2份实际落盘核对 + 内容只含本人 */
-  const bfiles = await page.evaluate(() => window.__batchPdfFiles);
-  ['张师傅', '王强'].forEach(n => {
-    const f = bfiles.find(x => x.name.includes(n));
-    fs.writeFileSync(path.join(DIR, f.name), Buffer.from(f.base64, 'base64'));
-    console.log('批量PDF样例已生成', f.name);
-  });
-  const breps = await page.evaluate(() => {
-    const z = window.__jigongPdf.buildWorkerReportFor(true, 'tp1', '张师傅',
-      new Date().getFullYear(), new Date().getMonth() + 1);
-    const w = window.__jigongPdf.buildWorkerReportFor(true, 'tp1', '王强',
-      new Date().getFullYear(), new Date().getMonth() + 1);
-    const hide = window.__jigongPdf.buildWorkerReportFor(false, 'tp1', '刘洋',
-      new Date().getFullYear(), new Date().getMonth() + 1);
-    return { zSub: z.subtitle, zTot: z.totals, wSub: w.subtitle, wTot: w.totals,
-      hideWage: hide.showWage, hideNotes: JSON.stringify(hide.rows.map(r => r.notes)) };
-  });
-  ok(breps.zSub.includes('银川1 · 张师傅') && breps.zTot.wage === 2000 && breps.zTot.gong === 3,
-    '批量PDF张师傅头部/合计只含本人');
-  ok(breps.wSub.includes('银川1 · 王强') && breps.wTot.wage === 500 && breps.wTot.gong === 1,
-    '批量PDF王强头部/合计只含本人');
-  ok(breps.hideWage === false && !breps.hideNotes.includes('¥'), '批量PDF隐藏版无金额');
-  /* 单选1人+隐藏工资 -> 单份分享；记住上次选择 */
-  await page.click('[data-act="batch-pdf-open"]');
-  await page.waitForTimeout(400);
-  ok((await text('#sheet')).includes('已选 0/5'), '批量PDF再次打开仍默认不勾选');
-  await page.click('#sheet .batch-check[data-name="刘洋"]');
-  await page.waitForTimeout(250);
-  await page.click('[data-act="bpdf-wage"][data-v="hide"]');
-  await page.waitForTimeout(250);
-  ok((await text('#sheet')).includes('生成 1 份 PDF'), '批量PDF单选按钮显示1份');
-  await page.click('[data-act="bpdf-generate"]');
-  await page.waitForFunction(() => window.__singlePdfShares.length === 1, null, { timeout: 20000 });
-  await page.waitForTimeout(300);
-  const single = await page.evaluate(() => ({
-    s: window.__singlePdfShares[0], multi: window.__batchPdfShares.length,
-    toast: document.getElementById('toast').textContent }));
-  ok(single.s.name === '银川1-刘洋-' + ymLab + '.pdf' && single.multi === 1,
-    '批量PDF只选1人走单份分享: ' + single.s.name);
-  ok(single.toast.includes('已生成 1 份 PDF'), '批量PDF单份完成报告');
-  await page.click('[data-act="batch-pdf-open"]');
-  await page.waitForTimeout(400);
-  ok((await page.textContent('#sheet .opt-btn.on')).includes('隐藏工资'),
-    '批量PDF记住上次隐藏工资选择');
-  await page.click('#sheet [data-act="close-sheet"]');
-  await page.waitForTimeout(250);
-
-
-  /* v1.0.20 iPhone 15 Pro Max 适配：430x932 + 模拟安全区（灵动岛59/Home条34） */
-  await page.setViewportSize({ width: 430, height: 932 });
-  await page.evaluate(() => {
-    document.documentElement.style.setProperty('--safe-top', '59px');
-    document.documentElement.style.setProperty('--safe-bottom', '34px');
-  });
-  await page.waitForTimeout(400);
-  const safe = await page.evaluate(() => {
-    const tb = document.querySelector('.topbar');
-    const bar = document.getElementById('tabbar').getBoundingClientRect();
-    return { padTop: parseFloat(getComputedStyle(tb).paddingTop),
-      barBottomGap: window.innerHeight - bar.bottom,
-      sw: document.documentElement.scrollWidth, iw: window.innerWidth };
-  });
-  ok(safe.padTop >= 69, '430宽模拟灵动岛: 顶栏避让59px安全区 padTop=' + safe.padTop);
-  ok(safe.barBottomGap >= 47 && safe.barBottomGap <= 49,
-    '430宽模拟Home条: 底栏在安全区上方 gap=' + safe.barBottomGap.toFixed(0));
-  ok(safe.sw <= safe.iw + 1, '430宽班组总览无横向溢出');
-  await page.evaluate(() => { document.getElementById('page').scrollTop = 0; });
-  await page.waitForTimeout(200);
-  await shot('48-iphone15promax-team');
-  await page.click('[data-act="batch-pdf-open"]');
-  await page.waitForTimeout(400);
-  const sheetSafe = await page.evaluate(() => {
-    const sh = document.getElementById('sheet').getBoundingClientRect();
