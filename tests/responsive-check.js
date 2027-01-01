@@ -1,5 +1,5 @@
 'use strict';
-/* 全机型适配检查（v1.0.46）：小屏/大屏/折叠/平板/横屏/安全区逐尺寸截图 + 溢出断言。
+/* 全机型适配检查（v1.0.48）：小屏/大屏/折叠/平板/横屏/安全区逐尺寸截图 + 溢出断言。
    运行：node ~/workspace/jigong-apk/tests/responsive-check.js */
 let chromium;
 try { ({ chromium } = require('/tmp/pwtest/node_modules/playwright')); }
@@ -98,6 +98,17 @@ const DEVICES = [
     /* 底栏在视口内且贴近底部（安全区之上） */
     ok(cal.tabBottom !== null && cal.tabBottom >= 0 && cal.tabBottom <= 60,
       name + ' 底栏贴底 tabBottom=' + cal.tabBottom);
+    if (w === 412 || w === 430) {
+      const init = await page.evaluate(() => {
+        const p = document.getElementById('page');
+        const grid = document.querySelector('.ind-cal .cal-grid').getBoundingClientRect();
+        const tab = document.getElementById('tabbar').getBoundingClientRect();
+        return { scrollTop: p.scrollTop, gridBottom: Math.round(grid.bottom),
+          tabTop: Math.round(tab.top), gap: Math.round(tab.top - grid.bottom) };
+      });
+      ok(init.scrollTop === 0 && init.gap >= 24,
+        name + ' 日历初始不滑动最后一行完整显示 gap=' + init.gap + ' ' + JSON.stringify(init));
+    }
     /* 统计 / 项目 / 我的 逐页 */
     for (const [label, txt] of [['stats', '统计'], ['projects', '项目'], ['mine', '我的']]) {
       await page.evaluate(t => {

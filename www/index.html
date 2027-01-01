@@ -39,8 +39,11 @@
   button { font-family: inherit; cursor: pointer; touch-action: manipulation; }
   input, textarea, select { font-family: inherit; }
   #page { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; background: #f5f6f8;
-    width: min(100%, var(--content-w)); margin: 0 auto;
-    padding-bottom: calc(var(--safe-bottom) + 108px); }
+    width: min(100%, var(--content-w)); margin: 0 auto; padding-bottom: 0; }
+  /* v1.0.48: 底栏占位用实体伪元素留白（不只靠滚动容器 padding-bottom，真机 WebView
+     可能不计入滚动高度）；底栏高66+距底14=80，留148保证滚动到底最后一行日期
+     与底栏之间还有68px空隙，小米13Ultra底部日期不再被底栏遮挡。 */
+  #page::after { content: ""; display: block; height: calc(var(--safe-bottom) + 148px); }
   .blue { color: var(--primary); } .orange { color: #ff8a00; } .green { color: #17a673; }
   .gray { color: #999; }
 
@@ -1128,7 +1131,7 @@
   #page:has(.ind-cal), #page:has(.ind-mine) { background: #f3efe6; }
   html[data-appearance="dark"] #page:has(.ind-cal),
   html[data-appearance="dark"] #page:has(.ind-mine) { background: #141518; }
-  .ind-head { background: transparent; padding-top: 0; }
+  .ind-head { background: #f3efe6; padding-top: 0; } /* v1.0.47: sticky 顶栏须不透明，否则下滑内容透出与月份/导出重叠 */
   .ind-head .hazard { margin: 0 calc(-1 * (var(--safe-right) + 0px)); }
   .ind-row { justify-content: space-between; align-items: center; padding-top: 16px; }
   .ind-badge { background: #1b1b1d; color: var(--primary-light); font-weight: 800; font-size: 15px;
@@ -1192,6 +1195,7 @@
   .ind-foot { text-align: center; color: #a89f8f; font-size: 14px; padding: 6px 0 14px; }
   .ind-mine .rowline.danger { color: #e5484d; }
   /* 深色适配 */
+  html[data-appearance="dark"] .ind-head { background: #141518; }
   html[data-appearance="dark"] .ind-month .ym .caret { color: #eceff3; }
   html[data-appearance="dark"] .ind-month .nav-m { color: #9a927f; }
   html[data-appearance="dark"] .ind-month .nav-m:disabled { color: #454c55; }
@@ -1302,8 +1306,29 @@
     .cal-day { min-height: 96px; }
     .cal-day .d { font-size: 21px; }
   }
+  /* v1.0.48: 手机高度内日历首屏紧凑排版。小米13Ultra可用高约870时，
+     5行月份进入页面不滑动也完整显示在底栏上方；6行月份仍可下滑，
+     配合 #page::after 实体留白滚动到底完整显示。 */
+  @media (max-width: 600px) and (max-height: 960px) {
+    .ind-row { padding-top: 10px; }
+    .ind-row .share-btn { min-height: 42px; padding: 9px 16px; }
+    .ind-month { padding-top: 6px; padding-bottom: 6px; }
+    .ind-month .ym { font-size: 30px; }
+    .ind-month .nav-m { padding: 7px 6px; }
+    .ind-cal .cal-proj-btn { min-height: 54px; padding: 8px 14px; }
+    .ind-cal .blue-card { margin: 10px 16px 2px; padding: 14px 18px; }
+    .ind-cal .blue-card .amt { font-size: 32px; }
+    .ind-cal .blue-card .side { line-height: 1.8; }
+    .ind-tip { margin-top: 8px; }
+    .ind-cal .cal-grid { margin-top: 8px; padding: 7px 8px 8px; }
+    .cal-week div { padding: 5px 0; }
+    .cal-day { min-height: 64px; padding: 3px 0 2px; gap: 0; }
+    .cal-day .d { font-size: 17.5px; line-height: 1.1; }
+    .cal-day .lunar { font-size: 10.5px; line-height: 1.1; }
+    .cal-day .mark { min-height: 11px; font-size: 10px; line-height: 1.1; }
+  }
   @media (orientation: landscape) and (max-height: 500px) {
-    #page { padding-bottom: calc(var(--safe-bottom) + 86px); }
+    #page::after { height: calc(var(--safe-bottom) + 104px); }
     #tabbar { bottom: calc(var(--safe-bottom) + 8px); }
     #tabbar .tab-btn { min-height: 46px; padding: 4px 0; }
     #tabbar .tab-btn svg { width: 21px; height: 21px; }

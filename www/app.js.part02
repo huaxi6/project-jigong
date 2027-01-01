@@ -1,16 +1,4 @@
-{ a.cancel(); });
-    return el.animate(
-      [{ transform: 'translateX(' + fromX + 'px)', opacity: 0.35 },
-       { transform: 'translateX(0)', opacity: 1 }],
-      { duration: dur || 280, easing: 'cubic-bezier(.32,.72,.24,1)' });
-  } catch (e) { return null; }
-}
-function animateOverlayIfPending() {
-  if (!pendingOverlayAnim) return;
-  var d = pendingOverlayAnim; pendingOverlayAnim = 0;
-  var ov = $('#overlay');
-  ov.style.display = ''; ov.style.pointerEvents = '';
-  slideEl(ov, d > 0 ? 56 : -56, 300);
+slideEl(ov, d > 0 ? 56 : -56, 300);
   window.__lastPageAnim = { type: 'overlay', dir: d, at: Date.now() };
 }
 function snapshotScreen() {
@@ -718,39 +706,4 @@ function buildStatsReport(showWage) {
   };
   var rows = dailyRows(state.records, state.projects, opt);
   var t = dailyTotals(rows);
-  var presetLab = { month: '本月', lastMonth: '上月', year: '今年', all: '全部时间' }[ui.statsPreset] || '本月';
-  var projLab = sp ? sp.name : (ui.statsProjType === 'team' ? '班组记工'
-    : ui.statsProjType === 'personal' ? '个人记工' : '全部项目');
-  var rangeLab = range ? range[0] + ' 至 ' + range[1] : '全部时间';
-  return finishReport({
-    subtitle: ['项目：' + projLab, '类型：' + (ui.statsKind ? KIND_LABEL[ui.statsKind] : '全部'),
-      '范围：' + presetLab + '（' + rangeLab + '）', '生成日期：' + todayStr()].join('　·　'),
-    rows: rows, totals: t, showProject: !sp,
-    filename: sanitizeFilename(projLab + '-' + (range ? range[0] + '至' + range[1] : '全部时间')
-      + (ui.statsKind ? '-' + KIND_LABEL[ui.statsKind] : '')) + '.pdf'
-  }, showWage);
-}
-
-/* 工人日历页 PDF：只含该工人该项目当月，头部注明项目与员工姓名，
-   文件名「项目名-员工姓名-2026年12月.pdf」 */
-function buildWorkerReportFor(showWage, projectId, name, y, m) {
-  var proj = projById(projectId);
-  var range = monthRange(y, m);
-  var opt = { range: range, projectId: projectId, worker: name, fillDays: true };
-  var rows = dailyRows(state.records, state.projects, opt);
-  var t = dailyTotals(rows);
-  return finishReport({
-    subtitle: ['项目：' + (proj ? proj.name : '') + ' · ' + name, '月份：' + y + '年' + m + '月',
-      '生成日期：' + todayStr()].join('　·　'), monthTitle: y + '年' + m + '月',
-    rows: rows, totals: t, showProject: false,
-    filename: sanitizeFilename((proj ? proj.name : '项目') + '-' + name + '-' + y + '年' + m + '月') + '.pdf'
-  }, showWage);
-}
-function buildWorkerReport(showWage) {
-  return buildWorkerReportFor(showWage, workerCal.projectId, workerCal.name, workerCal.y, workerCal.m);
-}
-
-/* A4 @150dpi，参数按一页预览（620x877 设计稿 x2）：边距30->60、行高20.5->41、
-   字号12.5->25、表头26->52、汇总框56->112。单月整月一页，多月每页一月+末页总计。 */
-var PDF_W = 1240, PDF_H = 1754, PDF_M = 60;
-var PDF_ROW_H = 41, PDF_HEAD_H = 52, PDF_TOT_H = 56, PDF_SUM_H = 1
+  var presetLab = {

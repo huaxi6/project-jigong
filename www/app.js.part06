@@ -1,96 +1,4 @@
-')
-    + '<div class="sh-body"><div class="pick-input"><input id="pick-input" type="number" inputmode="decimal"'
-    + ' placeholder="输入小时 ✎" value="' + esc(cur) + '"></div>'
-    + '<div class="pick-grid">' + chips + '</div></div>'
-    + '<div class="sh-foot"><button class="btn-primary" data-act="pick-ok">确定</button></div>');
-}
-function openRestSheet() {
-  collectForm();
-  openSheet(sheetHead('请选择休息类型')
-    + '<div class="sh-body"><div class="pick-grid">'
-    + REST_TYPES.map(function (t) {
-        return '<button class="pick-btn rest-btn' + (form.workChoice === 'rest' && form.restType === t ? ' on' : '')
-          + '" data-act="form-rest-type" data-v="' + t + '">' + t + '</button>';
-      }).join('')
-    + '</div></div>');
-}
-function openHalfSheet() {
-  collectForm();
-  var items = [['全天', '1个工'], ['上午', '0.5个工'], ['下午', '0.5个工']].map(function (it) {
-    return '<button class="menu-item" data-act="form-half-type" data-v="' + it[0] + '"><span>' + it[0]
-      + '<span class="gray" style="font-size:13.5px">（' + it[1] + '）</span></span>'
-      + (form.workChoice === 'half' && form.halfType === it[0] ? '<span class="tick">✓</span>' : '') + '</button>';
-  }).join('');
-  openSheet(sheetHead('请选择上下午') + '<div class="sh-body">' + items + '</div>');
-}
-function onPhotoPick(ev) {
-  var file = ev.target.files && ev.target.files[0];
-  if (!file) return;
-  var reader = new FileReader();
-  reader.onload = function () {
-    var img = new Image();
-    img.onload = function () {
-      var max = 900, scale = Math.min(1, max / Math.max(img.width, img.height));
-      var c = document.createElement('canvas');
-      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      collectForm();
-      form.photo = c.toDataURL('image/jpeg', 0.72);
-      renderForm();
-      toast('照片已添加');
-    };
-    img.onerror = function () { toast('照片读取失败'); };
-    img.src = reader.result;
-  };
-  reader.readAsDataURL(file);
-}
-function saveForm(again) {
-  collectForm();
-  var p = formProject(), calc = formCalc();
-  if (form.mode === 'jie' && !(calc.amount > 0)) { toast('请输入金额，金额不能为 0'); return; }
-  if (form.mode === 'record' && form.kind === 'liang') {
-    if (!form.liangName.trim()) { toast('请填写工量名称'); return; }
-    if (!(num(form.qty) > 0)) { toast('请填写数量'); return; }
-    if (!(num(form.unitPrice) > 0)) { toast('请填写单价'); return; }
-  }
-  if (form.mode === 'record' && form.kind !== 'liang' && !calc.rest
-      && !(calc.gong > 0) && !(calc.otHours > 0)) {
-    toast('请选择上班方式（1个工/选工天/选小时/上下午）或加班'); return;
-  }
-  if (!form.dates.length) { toast('请选择日期'); return; }
-  var futSave = form.dates.filter(function (d) { return isFutureDate(d, todayStr()); })[0];
-  if (futSave) { showFutureDateSheet(futSave, 'form'); return; }
-  function build(date) {
-    var r = {
-      id: 'r' + Date.now() + Math.floor(Math.random() * 1000000),
-      projectId: p.id, date: date, worker: (state.role === 'leader' || form.editId) ? (form.worker || '') : '',
-      note: form.note.trim(), photo: form.photo || '', amount: calc.amount,
-      createdAt: Date.now()
-    };
-    if (form.mode === 'jie') { r.kind = form.jieKind; r.category = form.category || ''; }
-    else if (form.kind === 'liang') {
-      r.kind = 'liang'; r.name = form.liangName.trim(); r.qty = num(form.qty);
-      r.unit = form.unit.trim() || '个'; r.unitPrice = num(form.unitPrice);
-    } else if (calc.rest) {
-      r.kind = 'rest'; r.fromKind = form.kind; r.restType = form.restType || '正常休息';
-      r.workGong = 0; r.workHours = 0; r.otHours = 0; r.amount = 0;
-    } else {
-      r.kind = form.kind; r.workGong = calc.gong; r.workChoice = form.workChoice;
-      r.halfType = form.workChoice === 'half' ? form.halfType : '';
-      r.workHours = form.workChoice === 'hours' ? num(form.workHoursVal)
-        : round2(calc.gong * p[form.kind].hours);
-      r.otChoice = form.otChoice; r.otGong = calc.otGong;
-      r.otHours = calc.otHours; r.stdPrice = p[form.kind].price;
-    }
-    return r;
-  }
-  if (form.editId) {
-    var idx = state.records.findIndex(function (r) { return r.id === form.editId; });
-    if (idx >= 0) { var nr = build(form.dates[0]); nr.id = form.editId; nr.createdAt = state.records[idx].createdAt; state.records[idx] = nr; }
-    save(); toast('已保存'); popOverlay();
-    return;
-  }
-  if (form.worker && state.role === 'leader') ensureWorker(form.worker, p);
+orker, p);
   form.dates.forEach(function (d) { state.records.push(build(d)); });
   state.lastProjectId = p.id;
   save(); vibrate();
@@ -653,4 +561,152 @@ document.addEventListener('click', function (ev) {
       var d = stdEdit.draft;
       if (!(d.hours > 0) || !(d.price > 0)) { toast('上班小时和金额要大于 0'); break; }
       if (d.otMode === 'gong' && !(d.otHours > 0)) { toast('加班折工小时要大于 0'); break; }
-      if 
+      if (d.otMode === 'hour' && !(d.otHourPrice > 0)) { toast('加班小时价要大于 0'); break; }
+      stdEdit.project[stdEdit.kind] = d;
+      if (projById(stdEdit.project.id)) save();
+      var after = stdEdit.after; stdEdit = null;
+      closeSheet(); if (after) after();
+      toast('标准已保存'); break;
+    }
+    case 'worker-add':
+      inputSheet('添加工人', '工人姓名', '', '请输入姓名', function (val) {
+        if (!val) { toast('姓名不能为空'); return; }
+        if (editingProject.workers.indexOf(val) >= 0) { toast('已有这个工人'); return; }
+        editingProject.workers.push(val); save(); closeSheet();
+        openProjectSettings(editingProject.id, true);
+      }); break;
+    case 'worker-del':
+      editingProject.workers.splice(Number(el.dataset.i), 1); save();
+      openProjectSettings(editingProject.id, true); break;
+    case 'proj-delete': {
+      var p = editingProject;
+      var cnt = state.records.filter(function (r) { return r.projectId === p.id; }).length;
+      confirmSheet('删除项目', '确定删除「' + p.name + '」？该项目下 ' + cnt + ' 条记工/借支记录也会一起删除，不能恢复。',
+        '删除', function () {
+          state.projects = state.projects.filter(function (x) { return x.id !== p.id; });
+          state.records = state.records.filter(function (r) { return r.projectId !== p.id; });
+          if (state.calProjectId === p.id) state.calProjectId = '';
+          if (state.lastProjectId === p.id) state.lastProjectId = '';
+          if (ui.statsProjId === p.id) ui.statsProjId = '';
+          save(); closeSheet(); closeOverlay(); ui.tab = 'projects'; render(); toast('项目已删除');
+        }, true);
+      break;
+    }
+
+    /* 表单 */
+    case 'close-overlay': popOverlay(); break;
+    case 'close-sheet': if (batchPicker) bpReturn(); else closeSheet(); break;
+    case 'future-ok': futureReturn(); break;
+    case 'future-today': futureGoToday(); break;
+    case 'confirm-ok': { var cb = confirmCb; confirmCb = null; if (cb) cb(); break; }
+    case 'form-mode': collectForm(); form.mode = v; renderForm(); break;
+    case 'form-kind': collectForm(); form.kind = v; renderForm(); break;
+    case 'form-jiekind': collectForm(); form.jieKind = v; renderForm(); break;
+    case 'form-work-choice':
+      collectForm();
+      if (v === 'one') { form.workChoice = 'one'; renderForm(); }
+      else if (v === 'gong') openGongSheet('work');
+      else if (v === 'hours') openHoursSheet('work');
+      else if (v === 'rest') openRestSheet();
+      else if (v === 'half') openHalfSheet();
+      break;
+    case 'form-ot-choice':
+      collectForm();
+      if (form.workChoice === 'rest') break;
+      if (v === 'none') { form.otChoice = 'none'; renderForm(); }
+      else if (v === 'gong') openGongSheet('ot');
+      else if (v === 'hours') openHoursSheet('ot');
+      break;
+    case 'form-rest-type':
+      form.workChoice = 'rest'; form.restType = v; form.otChoice = 'none';
+      closeSheet(); renderForm(); break;
+    case 'form-half-type':
+      form.workChoice = 'half'; form.halfType = v;
+      closeSheet(); renderForm(); break;
+    case 'pick-chip': {
+      var inp = $('#pick-input'); if (inp) inp.value = v;
+      document.querySelectorAll('.pick-btn').forEach(function (b) {
+        b.classList.toggle('on', b.dataset.v === v);
+      });
+      break;
+    }
+    case 'pick-ok': {
+      var pv = num(($('#pick-input') || {}).value);
+      if (!(pv > 0)) { toast(pickTarget && pickTarget.kind === 'hours' ? '请选择或输入小时' : '请选择或输入个工数'); break; }
+      if (pickTarget.kind === 'gong') {
+        if (pickTarget.target === 'ot') { form.otChoice = 'gong'; form.otGongVal = String(pv); }
+        else { form.workChoice = 'gong'; form.workGongVal = String(pv); }
+      } else {
+        if (pickTarget.target === 'ot') { form.otChoice = 'hours'; form.otHoursVal = String(pv); }
+        else { form.workChoice = 'hours'; form.workHoursVal = String(pv); }
+      }
+      pickTarget = null;
+      closeSheet(); renderForm(); break;
+    }
+    case 'form-cat': collectForm(); form.category = form.category === v ? '' : v; renderForm(); break;
+    case 'form-project':
+      collectForm();
+      menuSheet('选择项目', state.projects.map(function (p) {
+        return [p.name + (p.type === 'team' ? '（班组）' : ''), 'form-project-set', p.id, p.id === form.projectId];
+      })); break;
+    case 'form-project-set':
+      form.projectId = v;
+      state.lastProjectId = v; save();
+      if (form.worker && formProject().workers.indexOf(form.worker) < 0
+          && rosterNames().indexOf(form.worker) < 0) form.worker = '';
+      closeSheet(); renderForm(); break;
+    case 'form-worker':
+      if (state.role !== 'leader') break; /* 工人身份不选工人 */
+      collectForm();
+      var wopts = formProject().workers.slice();
+      rosterNames().forEach(function (w) { if (wopts.indexOf(w) < 0) wopts.push(w); });
+      menuSheet('选择工人', [['不指定工人', 'form-worker-set', '', !form.worker]]
+        .concat(wopts.map(function (w) {
+          return [w, 'form-worker-set', w, w === form.worker];
+        }))); break;
+    case 'form-worker-set': form.worker = v; closeSheet(); renderForm(); break;
+    case 'form-date': openDatePick(); break;
+    case 'datepick-prev':
+      datePick.m--; if (datePick.m < 1) { datePick.m = 12; datePick.y--; } renderDatePick(); break;
+    case 'datepick-next':
+      datePick.m++; if (datePick.m > 12) { datePick.m = 1; datePick.y++; } renderDatePick(); break;
+    case 'datepick-day': {
+      var ds = el.dataset.date;
+      if (isFutureDate(ds, todayStr())) { showFutureDateSheet(ds, 'datepick'); break; }
+      var ix = datePick.sel.indexOf(ds);
+      if (datePick.single) datePick.sel = [ds];
+      else if (ix >= 0) datePick.sel.splice(ix, 1);
+      else datePick.sel.push(ds);
+      renderDatePick(); break;
+    }
+    case 'datepick-ok': {
+      var futOk = datePick.sel.filter(function (d) { return isFutureDate(d, todayStr()); })[0];
+      if (futOk) { showFutureDateSheet(futOk, 'datepick'); break; }
+      if (!datePick.sel.length) { toast('至少选一天'); break; }
+      form.dates = datePick.sel.slice().sort();
+      closeSheet(); renderForm(); break;
+    }
+    case 'form-photo': { var pf = $('#photo-file'); if (pf) pf.click(); break; }
+    case 'form-photo-del': collectForm(); form.photo = ''; renderForm(); break;
+    case 'form-save': saveForm(false); break;
+    case 'form-save-again': saveForm(true); break;
+    case 'form-delete-record':
+      confirmSheet('删除记录', '确定删除这条记录？不能恢复。', '删除', function () {
+        state.records = state.records.filter(function (r) { return r.id !== form.editId; });
+        save(); closeSheet(); popOverlay(); toast('已删除');
+      }, true);
+      break;
+
+    /* 班组总览 / 工人管理 / 批量记工 */
+    case 'team-worker-detail': openWorkerTable(el.dataset.name, ''); break;
+    case 'worker-table-kind': openWorkerTable(el.dataset.name, v, true); break;
+    case 'team-worker-record': openWorkerCalendar(el.dataset.name); break;
+    case 'wcal-prev':
+      workerCal.m--; if (workerCal.m < 1) { workerCal.m = 12; workerCal.y--; }
+      currentScreen = { type: 'worker-cal', name: workerCal.name, projectId: workerCal.projectId, y: workerCal.y, m: workerCal.m };
+      renderWorkerCalendar(); break;
+    case 'wcal-next': {
+      var wt = new Date();
+      if (workerCal.y === wt.getFullYear() && workerCal.m === wt.getMonth() + 1) break;
+      workerCal.m++; if (workerCal.m > 12) { workerCal.m = 1; workerCal.y++; }
+      cu

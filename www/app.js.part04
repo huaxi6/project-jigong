@@ -1,5 +1,4 @@
-jId) : null;
-  var projLab = statsProj ? statsProj.name
+atsProj ? statsProj.name
     : ui.statsProjType === 'personal' ? '个人记工' : ui.statsProjType === 'team' ? '班组记工' : '项目类型';
   var head = '<div class="page-head">'
     + '<div class="export-row"><button class="share-btn" data-act="share-stats" aria-label="导出 PDF"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></span>导出 PDF</button></div>'
@@ -607,4 +606,40 @@ function saveBatch(mode) { /* mode: 'skip' | 'overwrite' */
    已勾工人与搜索词都保留（collect 后再开）。 */
 var batchPicker = null; /* {kind:'date'|'project'|'month', from:'batch'|'bpdf', viewY, viewM, selY, selM} */
 function bpReturn() {
-  var from = batchPic
+  var from = batchPicker && batchPicker.from;
+  batchPicker = null;
+  if (from === 'bpdf') renderBatchPdfSheet(); else renderBatchSheet();
+}
+function bpStarsHtml() {
+  var pts = [[6,12,2],[14,64,1.6],[22,26,1.4],[31,82,2],[43,10,1.5],[55,58,1.3],
+    [64,20,2],[73,76,1.5],[82,34,1.4],[90,62,2],[95,14,1.6],[48,88,1.4]];
+  return '<div class="bp-stars" aria-hidden="true">' + pts.map(function (p, i) {
+    return '<i style="left:' + p[0] + '%;top:' + p[1] + '%;width:' + p[2] + 'px;height:' + p[2]
+      + 'px;animation-delay:' + (i * 0.37).toFixed(2) + 's"></i>';
+  }).join('') + '<span class="bp-moon"></span></div>';
+}
+function bpHead(title, chip) {
+  return '<div class="bp-grab"></div><div class="bp-head"><div class="bp-title">' + esc(title) + '</div>'
+    + (chip ? '<span class="bp-chip">' + esc(chip) + '</span>' : '') + '</div>';
+}
+function bpWrap(inner) {
+  return '<div class="bp-wrap">' + bpStarsHtml() + '<div class="bp-body">' + inner + '</div></div>';
+}
+function openBatchDatePicker() {
+  collectBatch();
+  var p = batch.date.split('-');
+  batchPicker = { kind: 'date', from: 'batch', viewY: Number(p[0]), viewM: Number(p[1]) };
+  renderBatchDatePicker();
+}
+function renderBatchDatePicker() {
+  var y = batchPicker.viewY, m = batchPicker.viewM;
+  var first = new Date(y, m - 1, 1);
+  var lead = (first.getDay() + 6) % 7; /* 周一开头，与设计图一致 */
+  var today = todayStr(), cells = '';
+  for (var i = 0; i < 42; i++) {
+    var d = new Date(y, m - 1, 1 - lead + i), ds = dateStr(d);
+    var dim = d.getMonth() + 1 !== m, sun = d.getDay() === 0;
+    cells += '<button class="bp-day' + (dim ? ' dim' : '') + (sun ? ' sun' : '')
+      + (isFutureDate(ds, today) ? ' future' : '')
+      + (ds === batch.date ? ' sel' : '') + (ds === today && ds !== batch.date ? ' today' : '')
+      + '" data-act="bp-date-set" data-v="' + ds + '">' + d.getDa
