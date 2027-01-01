@@ -376,6 +376,45 @@ const noRecRows = L.dailyRows(teamRecs, [tp1, tp2],
 eq(noRecRows.length, 31, '批量PDF无记录工人也生成整月31行');
 eq(L.dailyTotals(noRecRows).wage, 0, '批量PDF无记录工人工资0不跳过');
 
+/* v1.0.35 工人身份隔离：PDF/统计/日历只算本人（无 worker）记录，班组长主 PDF 保留工人名 */
+const personalRows = L.dailyRows(teamRecs, [tp1, tp2],
+  { range: ['2026-12-01', '2026-12-31'], projectId: tp1.id, personalOnly: true, fillDays: true });
+const personal31 = personalRows.filter(r => r.date === '2026-12-31')[0];
+eq(personal31.gong, 1, '工人身份PDF 12-31只算本人1个工（不含班组3.5个工）');
+eq(personal31.wage, 999, '工人身份PDF 12-31只算本人工资999');
+ok(!JSON.stringify(personalRows).includes('工人：'), '工人身份PDF备注不出现班组工人姓名');
+eq(L.dailyTotals(personalRows).wage, 999, '工人身份PDF合计只含本人');
+const leaderRows = L.dailyRows(teamRecs, [tp1, tp2],
+  { range: ['2026-12-01', '2026-12-31'], projectId: tp1.id, fillDays: true });
+ok(JSON.stringify(leaderRows).includes('工人：张师傅'), '班组长主PDF备注保留工人姓名');
+const personalSum = L.summarize(teamRecs, [tp1, tp2],
+  { range: ['2026-12-01', '2026-12-31'], projectId: tp1.id, personalOnly: true });
+eq(personalSum.wage, 999, '工人身份统计只算本人工钱');
+eq(personalSum.unsettled, 999, '工人身份统计未结算不含班组借支结算');
+eq(personalSum.jie.amount, 0, '工人身份统计不含班组借支');
+const personalMarks = L.calDayMarks(teamRecs, ['2026-12-01', '2026-12-31'], tp1.id, null, true);
+eq(personalMarks['2026-12-31'].amt, 999, '工人身份日历标记只算本人金额');
+eq(personalMarks['2026-12-31'].ot, 0, '工人身份日历不含班组加班');
+ok(!personalMarks['2026-12-20'] && !personalMarks['2026-12-15'], '工人身份日历不含班组借支绿点/工量');
+const personalNoteRows = L.dailyRows([
+  { id: 'pn1', projectId: tp1.id, date: '2026-12-31', kind: 'dian', worker: '', amount: 500, workGong: 1, otHours: 0, note: '本人备注500元' },
+  { id: 'pn2', projectId: tp1.id, date: '2026-12-31', kind: 'liang', worker: '', name: '贴砖', qty: 2, unit: '㎡', unitPrice: 50, amount: 100 },
+  { id: 'pn3', projectId: tp1.id, date: '2026-12-31', kind: 'jiesuan', worker: '', amount: 200 },
+  { id: 'pn4', projectId: tp1.id, date: '2026-12-31', kind: 'dian', worker: '6', amount: 500, workGong: 1, otHours: 0, note: '班组备注' }
+], [tp1], { range: ['2026-12-31', '2026-12-31'], personalOnly: true, fillDays: true });
+ok(personalNoteRows[0].notes.join('；').includes('本人备注'), '工人身份PDF保留本人备注');
+ok(personalNoteRows[0].notes.join('；').includes('工量 贴砖'), '工人身份PDF保留工量备注');
+ok(personalNoteRows[0].notes.join('；').includes('结算'), '工人身份PDF保留结算备注');
+ok(!JSON.stringify(personalNoteRows).includes('工人：6') && !JSON.stringify(personalNoteRows).includes('班组备注'),
+  '工人身份PDF不泄漏班组姓名与备注');
+ok(!personalNoteRows[0].notesHidden.join('；').includes('500'), '工人身份隐藏版备注仍抹金额');
+/* v1.0.35 PDF无加班横杠 */
+eq(L.pdfOtText({ ot: 0 }), '—', 'PDF上班无加班显示中长横杠不显示0');
+eq(L.pdfOtText({ ot: 3 }), '3', 'PDF有加班显示小时数');
+eq(L.pdfOtText({ ot: 1.5 }), '1.5', 'PDF加班小数显示');
+eq(L.pdfOtText({}), '—', 'PDF无记录加班横杠');
+eq(L.dailyTotals([{ gong: 1, ot: 0, wage: 500 }, { gong: 1, ot: 3, wage: 750 }]).ot, 3, 'PDF合计加班不变');
+
 
 /* GitHub 更新检查 v1.0.21 */
 eq(L.compareVersion('1.0.21', '1.0.20'), 1, '版本比较新版大');
@@ -398,7 +437,7 @@ eq(L.parseGithubRelease({ tag_name: 'nightly' }, 'android'), null, '非版本tag
 
 /* v1.0.23 全新安装预置项目名 + 老数据不改名 */
 eq(L.DEFAULT_PROJECT_NAME, '未命名', '全新安装预置项目名为未命名');
-eq(L.APP_VERSION, '1.0.29', '两端统一版本号1.0.29');
+eq(L.APP_VERSION, '1.0.36', '版本号1.0.36');
 const oldState = { role: 'leader', projects: [
     { id: 'a', name: '银川1', type: 'team', workers: ['张师傅'] },
     { id: 'b', name: '银川1', type: 'personal', workers: [] }],
@@ -453,10 +492,58 @@ eq(L.clearCustomBackupForIos(bkIosOld, true), false, 'iOS无自定义位置时�
 const bkAndroidKeep = { backupDirPath: '/storage/emulated/0/Tencent/记工', backupFileUri: 'content://doc/1' };
 eq(L.clearCustomBackupForIos(bkAndroidKeep, false), false, '安卓不清自定义位置');
 eq(bkAndroidKeep.backupDirPath, '/storage/emulated/0/Tencent/记工', '安卓任意位置保留');
-eq(L.APP_VERSION, '1.0.29', '两端统一版本号1.0.29');
+eq(L.APP_VERSION, '1.0.36', '版本号1.0.36');
 eq(L.fmtBytes(153213), '150 KB', '下载大小格式化KB');
 eq(L.fmtBytes(1048576), '1 MB', '下载大小格式化MB');
 eq(L.parseGithubRelease({ tag_name: 'v1.0.26', assets: [{ name: 'a.apk', browser_download_url: 'https://x/a', size: 153213 }] }, 'android').size, 153213, '更新资产带大小');
 eq(L.parseChangelogItems('【新增】甲\n【修复】乙\n普通一行').map(i=>i.cls).join(','), 'add,fix,other', '日志标签解析');
 eq(L.parseChangelogHistory('v1.0.26（2027-01-01）\n【优化】抽屉\n\nv1.0.25（2027-01-01）\n【修复】失效').length, 2, '历史日志分组');
+
+/* v1.0.30 深色模式：外观三档解析 + 深色主题变量 + 旧数据默认跟随系统 */
+eq(L.appearanceById('dark').name, '深色', '外观深色');
+eq(L.appearanceById('light').name, '浅色', '外观浅色');
+eq(L.appearanceById(undefined).id, 'system', '旧备份无外观默认跟随系统');
+eq(L.appearanceById('bogus').id, 'system', '未知外观回退跟随系统');
+eq(L.resolveAppearance('system', true), 'dark', '跟随系统+系统深色=深色');
+eq(L.resolveAppearance('system', false), 'light', '跟随系统+系统浅色=浅色');
+eq(L.resolveAppearance('dark', false), 'dark', '强制深色不随系统');
+eq(L.resolveAppearance('light', true), 'light', '强制浅色不随系统');
+const darkVars = L.themeVars('blue', true);
+ok(darkVars['--primary-soft'] !== L.themeVars('blue', false)['--primary-soft'], '深色soft为深tint非浅色块');
+eq(darkVars['--primary'], '#118bff', '深色经典蓝主色不变');
+eq(L.themeVars('black', true)['--primary'], '#8a939e', '深灰黑深色下提亮');
+L.THEMES.forEach(t => ok(L.themeVars(t.id, true)['--primary-soft'].startsWith('#'), '深色主题变量齐全 ' + t.id));
+const normOld = L.normalizeState({ projects: [], records: [] });
+eq(normOld.appearance, 'system', '旧数据迁移补外观跟随系统');
+const normDark = L.normalizeState({ projects: [], records: [], appearance: 'dark' });
+eq(normDark.appearance, 'dark', '备份导入保留深色设置');
+
+
+eq(L.normalizeState({ projects: [], records: [] }).splashEnabled, true, '启动动画默认开启');
+eq(L.normalizeState({ projects: [], records: [], splashEnabled: false }).splashEnabled, false, '备份导入保留启动动画关闭');
+
+
+/* v1.0.31 备份设置入口副文案 */
+eq(L.backupEntrySubText({}), '尚未自动备份', '入口未备份文案');
+eq(L.backupEntrySubText({ lastAutoBackupAt: new Date(2027,0,1,2,26).getTime(), lastAutoBackupOk: true }),
+  '上次自动备份 1月1日 02:26', '入口显示上次自动备份时间');
+eq(L.backupEntrySubText({ lastAutoBackupAt: new Date(2027,0,1,2,26).getTime(), lastAutoBackupOk: false }),
+  '上次自动备份失败 1月1日 02:26', '入口显示失败');
+
 console.log(`逻辑测试全部通过：${n} 条断言`);
+
+/* v1.0.32 分享 PDF 选月份：快捷/跨年/标签/文件名 */
+const jan1 = new Date(2027, 0, 1);
+eq(L.quickMonthKeys('month', jan1, 2027).join(','), '2027-1', '快捷本月');
+eq(L.quickMonthKeys('3', jan1, 2027).join(','), '2026-11,2026-12,2027-1', '近3月跨年');
+eq(L.quickMonthKeys('6', jan1, 2027).join(','), '2026-8,2026-9,2026-10,2026-11,2026-12,2027-1', '近6月跨年');
+eq(L.quickMonthKeys('year', jan1, 2027).join(','), '2027-1', '全年不含未来月');
+eq(L.quickMonthKeys('year', jan1, 2026).length, 12, '往年全年12月');
+eq(L.shiftMonthKey('2026-12', 1), '2027-1', '月份加一跨年');
+eq(L.shiftMonthKey('2027-1', -1), '2026-12', '月份减一跨年');
+eq(L.monthsLabel(['2027-1', '2026-11', '2026-12']), '2026年11月 -- 2027年1月', '连续月份标签双小横杠范围');
+eq(L.monthsLabel(['2026-10', '2026-12']), '2026年10月、12月', '不连续月份标签逐个列');
+eq(L.monthsFilenamePart(['2026-12']), '2026年12月', '单月文件名');
+eq(L.monthsFilenamePart(['2026-11', '2026-12', '2027-1']), '2026年11月 -- 2027年1月', '连续多月文件名双小横杠范围');
+eq(L.monthsFilenamePart(['2026-10', '2026-12']), '2026年10月、2026年12月', '不连续月份文件名逐个列');
+console.log(`v1.0.32 月份逻辑断言通过，累计 ${n} 条`);

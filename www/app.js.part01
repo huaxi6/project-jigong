@@ -33,16 +33,39 @@ function mixWhite(hex, ratio) {
   var c = hexRgb(hex).map(function (v) { return Math.round(v + (255 - v) * ratio); });
   return '#' + c.map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join('');
 }
-function themeVars(theme) {
+/* 外观模式（v1.0.30 深色模式）：浅色/深色/跟随系统，默认跟随系统 */
+var APPEARANCES = [
+  { id: 'light', name: '浅色' }, { id: 'dark', name: '深色' }, { id: 'system', name: '跟随系统' }
+];
+function appearanceById(id) {
+  for (var i = 0; i < APPEARANCES.length; i++) if (APPEARANCES[i].id === id) return APPEARANCES[i];
+  return APPEARANCES[2]; /* 未知/旧备份无外观字段 -> 跟随系统 */
+}
+function resolveAppearance(mode, systemDark) {
+  var m = appearanceById(mode).id;
+  return m === 'system' ? (systemDark ? 'dark' : 'light') : m;
+}
+/* 与深色底（#1e2126）混合：深色下生成主题色深 tint，避免浅色块残留 */
+function mixDark(hex, ratio) {
+  var c = hexRgb(hex), base = [30, 33, 38];
+  return '#' + c.map(function (v, i) {
+    return ('0' + Math.round(base[i] + (v - base[i]) * ratio).toString(16)).slice(-2);
+  }).join('');
+}
+function themeVars(theme, dark) {
   var t = themeById(theme && theme.id ? theme.id : theme);
+  /* 深灰黑主题在深色下提亮主色，否则按钮/选中态与底色糊成一片 */
+  var primary = (dark && t.id === 'black') ? '#8a939e' : t.primary;
+  var darkC = (dark && t.id === 'black') ? '#6b7480' : t.dark;
+  var light = (dark && t.id === 'black') ? '#aab3bd' : t.light;
   return {
-    '--primary': t.primary, '--primary-dark': t.dark, '--primary-light': t.light,
-    '--primary-soft': mixWhite(t.primary, 0.88),
-    '--primary-softer': mixWhite(t.primary, 0.94),
-    '--primary-border': mixWhite(t.primary, 0.62),
-    '--primary-rgb': hexRgb(t.primary).join(','),
-    '--primary-dark-rgb': hexRgb(t.dark).join(','),
-    '--primary-light-rgb': hexRgb(t.light).join(',')
+    '--primary': primary, '--primary-dark': darkC, '--primary-light': light,
+    '--primary-soft': dark ? mixDark(primary, 0.30) : mixWhite(t.primary, 0.88),
+    '--primary-softer': dark ? mixDark(primary, 0.18) : mixWhite(t.primary, 0.94),
+    '--primary-border': dark ? mixDark(primary, 0.55) : mixWhite(t.primary, 0.62),
+    '--primary-rgb': hexRgb(primary).join(','),
+    '--primary-dark-rgb': hexRgb(darkC).join(','),
+    '--primary-light-rgb': hexRgb(light).join(',')
   };
 }
 
@@ -124,7 +147,8 @@ function summarize(records, projects, opt) {
     var typeOk = !opt.projectType || projType[r.projectId] === opt.projectType;
     var kindOk = !opt.kind || r.kind === opt.kind;
     var projOk = !opt.projectId || r.projectId === opt.projectId;
-    var workerOk = !opt.worker || (r.worker || '') === opt.worker;
+    var workerOk = (!opt.worker || (r.worker || '') === opt.worker)
+      && (!opt.personalOnly || !(r.worker || '')); /* 工人身份只算本人（无 worker）记录 */
     /* 未结算 = 累计工钱 − 借支 − 结算（不受日期范围限制，受项目/类型筛选限制） */
     if (typeOk && projOk && workerOk) {
       if (r.kind === 'dian' || r.kind === 'bao' || r.kind === 'liang') out.unsettled += num(r.amount);
@@ -214,6 +238,62 @@ function monthRange(y, m) { /* m: 1-12 */
   function p(n) { return (n < 10 ? '0' : '') + n; }
   return [y + '-' + p(m) + '-01', y + '-' + p(m) + '-' + p(last)];
 }
+/* 分享 PDF 选月份（v1.0.32）：月份键 'YYYY-M'，多选可跨年 */
+function monthKey(y, m) { return y + '-' + m; }
+function parseMonthKey(k) { var p = String(k).split('-'); return [Number(p[0]), Number(p[1])]; }
+function shiftMonthKey(k, delta) {
+  var p = parseMonthKey(k), idx = p[0] * 12 + (p[1] - 1) + delta;
+  return monthKey(Math.floor(idx / 12), idx % 12 + 1);
+}
+function sortMonthKeys(keys) {
+  return (keys || []).slice().sort(function (a, b) {
+    var pa = parseMonthKey(a), pb = parseMonthKey(b);
+    return pa[0] * 12 + pa[1] - (pb[0] * 12 + pb[1]);
+  });
+}
+function quickMonthKeys(quick, today, viewYear) {
+  var cur = monthKey(today.getFullYear(), today.getMonth() + 1), out = [], i;
+  if (quick === 'month') return [cur];
+  if (quick === '3' || quick === '6') {
+    var n = Number(quick);
+    for (i = n - 1; i >= 0; i--) out.push(shiftMonthKey(cur, -i));
+    return out;
+  }
+  if (quick === 'year') {
+    for (i = 1; i <= 12; i++) {
+      var k = monthKey(viewYear, i);
+      if (sortMonthKeys([k, cur])[0] === k) out.push(k); /* 未来月不选 */
+    }
+    return out;
+  }
+  return [];
+}
+function monthsLabel(keys) {
+  var sorted = sortMonthKeys(keys), groups = [];
+  if (sorted.length > 1 && sorted.every(function (k, i) {
+    return i === 0 || shiftMonthKey(sorted[i - 1], 1) === k;
+  })) {
+    var a = parseMonthKey(sorted[0]), b = parseMonthKey(sorted[sorted.length - 1]);
+    return a[0] + '年' + a[1] + '月 -- ' + b[0] + '年' + b[1] + '月';
+  }
+  sorted.forEach(function (k) {
+    var p = parseMonthKey(k), g = groups[groups.length - 1];
+    if (!g || g.y !== p[0]) { g = { y: p[0], ms: [] }; groups.push(g); }
+    g.ms.push(p[1] + '月');
+  });
+  return groups.map(function (g) { return g.y + '年' + g.ms.join('、'); }).join(' + ');
+}
+function monthsFilenamePart(keys) {
+  var sorted = sortMonthKeys(keys);
+  if (!sorted.length) return '';
+  function lab(k) { var p = parseMonthKey(k); return p[0] + '年' + p[1] + '月'; }
+  if (sorted.length === 1) return lab(sorted[0]);
+  var contiguous = sorted.every(function (k, i) {
+    return i === 0 || shiftMonthKey(sorted[i - 1], 1) === k;
+  });
+  if (contiguous) return lab(sorted[0]) + ' -- ' + lab(sorted[sorted.length - 1]);
+  return sorted.map(lab).join('、');
+}
 function presetRange(preset, today) {
   var y = today.getFullYear(), m = today.getMonth() + 1;
   if (preset === 'month') return monthRange(y, m);
@@ -232,12 +312,13 @@ function fmtNum(n) { var v = round2(n); return (v % 1 === 0) ? String(v) : Strin
 /* 日历日期格标记：按查看范围汇总每日工钱/休息/加班小时（点工+包工）/借支绿点。
    加班时长与金额无关，隐藏金额时照常显示。projectId 为空=全部项目。 */
 function otLabel(hours) { var h = round2(hours); return h > 0 ? '加班' + fmtNum(h) + '小时' : ''; }
-function calDayMarks(records, range, projectId, worker) {
+function calDayMarks(records, range, projectId, worker, personalOnly) {
   var out = {};
   (records || []).forEach(function (r) {
     if (range && !inRange(r.date, range)) return;
     if (projectId && r.projectId !== projectId) return;
     if (worker && (r.worker || '') !== worker) return;
+    if (personalOnly && (r.worker || '')) return; /* 工人身份日历不含班组记录 */
     var m = out[r.date] || (out[r.date] = { amt: 0, rest: false, ot: 0, jie: false });
     if (r.kind === 'dian' || r.kind === 'bao') { m.amt += num(r.amount); m.ot += num(r.otHours); }
     else if (r.kind === 'liang') m.amt += num(r.amount);
@@ -295,6 +376,7 @@ function dailyRows(records, projects, opt) {
       if (opt.projectType && (!proj || proj.type !== opt.projectType)) return;
       if (opt.kind && r.kind !== opt.kind) return;
       if (opt.worker && (r.worker || '') !== opt.worker) return;
+      if (opt.personalOnly && (r.worker || '')) return; /* 工人身份 PDF 只含本人记录 */
       if (!inRange(r.date, opt.range)) return;
       var row = rowOf(r.date);
       if (proj && row.projects.indexOf(proj.name) < 0) row.projects.push(proj.name);
@@ -317,7 +399,7 @@ function dailyRows(records, projects, opt) {
         row.notesHidden.push('结算' + (r.category ? '（' + r.category + '）' : ''));
       }
       if (r.kind === 'rest') return; /* 休息记录的备注/工人不进 PDF，避免带出休息原因 */
-      if (r.worker && !opt.worker) { row.notes.push('工人：' + r.worker); row.notesHidden.push('工人：' + r.worker); }
+      if (r.worker && !opt.worker && !opt.personalOnly) { row.notes.push('工人：' + r.worker); row.notesHidden.push('工人：' + r.worker); }
       if (r.note) {
         row.notes.push(r.note);
         var hn = stripMoneyText(r.note);
@@ -341,6 +423,10 @@ function dailyRows(records, projects, opt) {
     if (r.rest && r.hasWork) { r.notes.unshift('休'); r.notesHidden.unshift('休'); }
     return r;
   });
+}
+/* PDF 加班列文案：无加班（0）显示与无记录行一致的中长横杠，不显示 0；合计行不受影响 */
+function pdfOtText(row) {
+  return (row && num(row.ot) > 0) ? fmtNum(row.ot) : '—';
 }
 function dailyTotals(rows) {
   var t = { gong: 0, ot: 0, wage: 0, jie: 0, jiesuan: 0, liangCount: 0, liangAmt: 0 };
@@ -416,7 +502,7 @@ function buildPdfFromJpegs(images) {
 
 /* ---------- GitHub 更新检查（纯函数） ---------- */
 var GITHUB_REPO = 'huaxi6/project-jigong';
-var APP_VERSION = '1.0.29'; /* 两端统一1.0.29 */
+var APP_VERSION = '1.0.36'; /* v1.0.36 双系统统一版（GitHub 发布） */
 function parseVersion(v) {
   var m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -497,6 +583,14 @@ function backupFailHint(reason) {
   var r = String(reason || '').trim().replace(/，请重新选择备份文件夹$/, '');
   return '自定义位置失效' + (r ? '：' + r : '') + '，请点「备份位置」重新选择备份文件夹';
 }
+/* 我的页「备份设置」入口副文案：只显示上次自动备份时间（v1.0.31） */
+function backupEntrySubText(meta) {
+  if (!meta || !meta.lastAutoBackupAt) return '尚未自动备份';
+  var d = new Date(meta.lastAutoBackupAt);
+  var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+  return (meta.lastAutoBackupOk ? '上次自动备份 ' : '上次自动备份失败 ')
+    + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+}
 /* iOS v1.0.28 起删除自定义备份位置：只用默认本机 Documents，
    旧版选过的位置一律清除（安卓不受影响，任意位置保留） */
 function clearCustomBackupForIos(s, isIos) {
@@ -514,6 +608,8 @@ function normalizeState(s) {
   if (typeof s.lastProjectId !== 'string') s.lastProjectId = '';
   if (typeof s.lastPdfShowWage !== 'boolean') s.lastPdfShowWage = null;
   s.theme = themeById(s.theme).id;
+  s.appearance = appearanceById(s.appearance).id;
+  if (typeof s.splashEnabled !== 'boolean') s.splashEnabled = true; /* 启动动画默认开 */
   if (typeof s.lastBatchProjectId !== 'string') s.lastBatchProjectId = '';
   /* 自定义备份文件夹（SAF 目录 URI+显示名）；换机导入后 URI 可能失效，写入时回退下载文件夹 */
   if (typeof s.backupDirUri !== 'string') s.backupDirUri = '';
@@ -550,15 +646,19 @@ if (typeof module !== 'undefined' && module.exports) {
     round2: round2, defaultStd: defaultStd, makeProject: makeProject,
     workAmount: workAmount, gongFromHours: gongFromHours, liangAmount: liangAmount, workCalc: workCalc,
     summarize: summarize, monthRange: monthRange, presetRange: presetRange,
+    monthKey: monthKey, parseMonthKey: parseMonthKey, shiftMonthKey: shiftMonthKey,
+    sortMonthKeys: sortMonthKeys, quickMonthKeys: quickMonthKeys,
+    monthsLabel: monthsLabel, monthsFilenamePart: monthsFilenamePart,
     canAddProject: canAddProject, fmtMoney: fmtMoney, fmtNum: fmtNum,
-    weekdayOf: weekdayOf, dailyRows: dailyRows, dailyTotals: dailyTotals,
+    weekdayOf: weekdayOf, dailyRows: dailyRows, dailyTotals: dailyTotals, pdfOtText: pdfOtText,
     stripMoneyText: stripMoneyText, pdfSummary: pdfSummary,
     otLabel: otLabel, calDayMarks: calDayMarks, teamOverview: teamOverview,
-    THEMES: THEMES, themeById: themeById, themeVars: themeVars, mixWhite: mixWhite,
+    THEMES: THEMES, themeById: themeById, themeVars: themeVars, mixWhite: mixWhite, mixDark: mixDark,
+    APPEARANCES: APPEARANCES, appearanceById: appearanceById, resolveAppearance: resolveAppearance,
     buildPdfFromJpegs: buildPdfFromJpegs,
     GITHUB_REPO: GITHUB_REPO, APP_VERSION: APP_VERSION, DEFAULT_PROJECT_NAME: DEFAULT_PROJECT_NAME,
     normalizeState: normalizeState, backupPlaceLabelFor: backupPlaceLabelFor, backupFailHint: backupFailHint,
-    clearCustomBackupForIos: clearCustomBackupForIos,
+    clearCustomBackupForIos: clearCustomBackupForIos, backupEntrySubText: backupEntrySubText,
     parseVersion: parseVersion, compareVersion: compareVersion,
     pickReleaseAsset: pickReleaseAsset, parseGithubRelease: parseGithubRelease,
     shouldPromptUpdate: shouldPromptUpdate, fmtBytes: fmtBytes,
@@ -618,6 +718,29 @@ var navStack = [];        /* 二级页栈：被当前二级页盖住的上一层
 var tabStack = [];        /* tab 访问历史 */
 var currentScreen = null; /* 当前二级页描述 {type:'form'|'settings'|'new'|'flow',...} */
 var lastBackAt = 0;
+/* 页面切换滑动（v1.0.30）：单页滑入（旧页即时移除不重叠不重影），
+   底栏按 tab 顺序判方向，二级页进入右滑入、返回左滑出/左滑入。
+   只动 transform/opacity，动画完自动清除不留残影；系统减弱动态效果时不播。 */
+var pendingOverlayAnim = 0, overlayExitToken = 0;
+function slideEl(el, fromX, dur) {
+  if (!el || !el.animate) return null;
+  try {
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+    if (el.getAnimations) el.getAnimations().forEach(function (a) { a.cancel(); });
+    return el.animate(
+      [{ transform: 'translateX(' + fromX + 'px)', opacity: 0.35 },
+       { transform: 'translateX(0)', opacity: 1 }],
+      { duration: dur || 280, easing: 'cubic-bezier(.32,.72,.24,1)' });
+  } catch (e) { return null; }
+}
+function animateOverlayIfPending() {
+  if (!pendingOverlayAnim) return;
+  var d = pendingOverlayAnim; pendingOverlayAnim = 0;
+  var ov = $('#overlay');
+  ov.style.display = ''; ov.style.pointerEvents = '';
+  slideEl(ov, d > 0 ? 56 : -56, 300);
+  window.__lastPageAnim = { type: 'overlay', dir: d, at: Date.now() };
+}
 function snapshotScreen() {
   if (!ui.overlay || !currentScreen) return null;
   if (currentScreen.type === 'form' && form) {
@@ -632,6 +755,8 @@ function snapshotScreen() {
   return currentScreen;
 }
 function pushScreen(next) {
+  pendingOverlayAnim = 1; /* 二级页进入：右滑入 */
+  overlayExitToken++;
   var prev = snapshotScreen();
   if (prev) navStack.push(prev);
   currentScreen = next;
@@ -645,32 +770,42 @@ function restoreScreen(scr) {
   else if (scr.type === 'table') openProjectTable(scr.pid, scr.kind, true);
   else if (scr.type === 'worker-table') openWorkerTable(scr.name, scr.kind, true);
   else if (scr.type === 'worker-cal') openWorkerCalendar(scr.name, scr.projectId, true, scr.y, scr.m);
+  else if (scr.type === 'backup-settings') openBackupSettings(true);
+  else if (scr.type === 'pdf-share') openPdfShare(scr.source, true);
 }
 /* 关闭当前二级页，退回进入它的页面；没有上一层则回 tab 页 */
 function popOverlay() {
   var prev = navStack.pop();
-  if (prev) { restoreScreen(prev); render(); }
-  else { closeOverlay(); render(); }
+  if (prev) { pendingOverlayAnim = -1; restoreScreen(prev); render(); }
+  else { render(-1); closeOverlay(); }
 }
 function goTab(t) {
+  var dir = 0;
   if (ui.tab !== t) {
+    var order = ['calendar', 'stats', 'projects', 'mine'];
+    dir = order.indexOf(t) > order.indexOf(ui.tab) ? 1 : -1;
     if (tabStack[tabStack.length - 1] !== ui.tab) tabStack.push(ui.tab);
     if (tabStack.length > 20) tabStack.shift();
     ui.tab = t;
   }
   lastBackAt = 0;
-  render();
+  render(dir);
 }
 window.handleBack = function () {
   var sh = $('#sheet');
-  if (sh && sh.classList.contains('show')) { closeSheet(); lastBackAt = 0; return true; }
+  if (sh && sh.classList.contains('show')) {
+    if (batchPicker) { bpReturn(); } else closeSheet(); /* 选择器抽屉返回先回批量页，逐层退 */
+    lastBackAt = 0; return true;
+  }
   if (ui.overlay) { popOverlay(); lastBackAt = 0; return true; }
   if (ui.tab !== 'calendar') {
     var prev = null;
     while (tabStack.length) { var t = tabStack.pop(); if (t !== ui.tab) { prev = t; break; } }
+    var order = ['calendar', 'stats', 'projects', 'mine'];
+    var dir = order.indexOf(prev || 'calendar') > order.indexOf(ui.tab) ? 1 : -1;
     ui.tab = prev || 'calendar';
     lastBackAt = 0;
-    render();
+    render(dir);
     return true;
   }
   var now = Date.now();
@@ -698,7 +833,7 @@ function load() {
   /* 主/备份键都读不出：若曾经有过数据或自动备份过，提示引导恢复，不静默当新装 */
   if (raw || bakRaw || loadMeta().lastAutoBackupAt) dataLostSuspect = true;
   var p = makeProject(DEFAULT_PROJECT_NAME, 'personal');
-  return { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', backupFileUri: '', backupFileName: '', backupDirPath: '', teamWorkers: [], projects: [p], records: [] };
+  return { role: 'worker', nickname: '', sort: 'created', hideMoney: false, theme: 'blue', appearance: 'system', splashEnabled: true, calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null, backupDirUri: '', backupDirName: '', backupFileUri: '', backupFileName: '', backupDirPath: '', teamWorkers: [], projects: [p], records: [] };
 }
 /* 自动备份（v1.0.15）：数据变更防抖 2 秒后把完整备份 JSON 写到手机
    「下载」文件夹固定文件（原生 MediaStore 同名覆盖），失败静默，
@@ -753,36 +888,3 @@ window.__autoBackupResult = function (ok, place, customFailed, reason) {
     toast(ok ? (customFailed
       ? backupFailHint(meta.lastAutoBackupFailReason) + '（本次已改存默认位置）'
       : '已备份到「' + meta.lastAutoBackupPlace + '」')
-      : '备份失败，请稍后再试');
-  }
-  autoBackupManual = false;
-  if (ui.tab === 'mine' && !ui.overlay) render();
-};
-/* 系统文件夹选择器选完回调（原生 SAF 持久授权后调用）；取消不回调 */
-window.__backupDirPicked = function (uri, name) {
-  if (!uri) return;
-  if (isIosApp()) return; /* iOS 无自定义备份位置 */
-  state.backupDirPath = '';
-  state.backupFileUri = ''; state.backupFileName = '';
-  state.backupDirUri = String(uri);
-  state.backupDirName = String(name || '自定义文件夹');
-  var meta = loadMeta(); meta.lastAutoBackupDirFailed = false; meta.lastAutoBackupFailReason = '';
-  try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
-  save(); /* 保存设置并触发一次自动备份写入新文件夹验证 */
-  closeSheet(); render();
-  toast('备份位置已设为「' + state.backupDirName + '」');
-};
-/* 安卓选备份文件回调（ACTION_CREATE_DOCUMENT 建文件+持久授权后调用） */
-window.__backupFilePicked = function (uri, name) {
-  if (!uri) return;
-  if (isIosApp()) return; /* iOS 无自定义备份位置 */
-  state.backupDirPath = '';
-  state.backupFileUri = String(uri);
-  state.backupFileName = String(name || AUTO_BACKUP_NAME);
-  state.backupDirUri = ''; state.backupDirName = '';
-  var meta = loadMeta(); meta.lastAutoBackupDirFailed = false; meta.lastAutoBackupFailReason = '';
-  try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
-  save(); /* 保存设置并触发一次自动备份写入新文件验证 */
-  closeSheet(); render();
-  toast('备份位置已设为「' + state.backupFileName + '」');
-};

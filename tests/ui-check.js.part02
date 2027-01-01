@@ -1,8 +1,176 @@
+  ok(pdfBuf.length > 50000, '样例PDF大小合理: ' + pdfBuf.length + ' 字节');
+  const pdfText = pdfBuf.toString('latin1');
+  ok(/\/Count 1/.test(pdfText), '样例PDF单月整月一页共1页');
+  fs.writeFileSync(path.join(DIR, pdfShare.name), pdfBuf);
+  /* 把 PDF 两页渲染图存下来肉眼检查 */
+  const pageImgs = await page.evaluate(() => {
+    const report = window.__jigongPdf.buildCalendarReport(true);
+    const hidden = window.__jigongPdf.buildCalendarReport(false);
+    return {
+      filename: report.filename, rows: report.rows.length,
+      totals: report.totals, subtitle: report.subtitle, title: report.title,
+      summary: report.summary, showWage: report.showWage,
+      cols: window.__jigongPdf.pdfColumns(report.showProject, true).map(c => c.key),
+      hiddenFilename: hidden.filename, hiddenShowWage: hidden.showWage,
+      hiddenCols: window.__jigongPdf.pdfColumns(hidden.showProject, false).map(c => c.key),
+      hiddenNotes: hidden.rows.map(r => r.notes.join('；')).join('|'),
+      restRow: report.rows[3], hiddenRestRow: hidden.rows[3],
+      allNotes: report.rows.map(r => r.notes.join('；')).join('|'),
+      hiddenSummary: hidden.summary, hiddenSubtitle: hidden.subtitle,
+      imgs: window.__jigongPdf.drawReportPages(report).map(cv => cv.toDataURL('image/png')),
+      hiddenImgs: window.__jigongPdf.drawReportPages(hidden).map(cv => cv.toDataURL('image/png'))
+    };
+  });
+  eq(pageImgs.rows, new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate(), 'PDF全月逐日行数');
+  function eq(a, b, msg) { assert.strictEqual(a, b, msg); checks++; console.log('  ok -', msg); }
+  eq(pageImgs.totals.wage, 1660, 'PDF合计工资=525+260+350+525');
+  eq(pageImgs.totals.gong, 3, 'PDF合计上班3个工');
+  eq(pageImgs.totals.ot, 6, 'PDF合计加班6小时');
+  ok(!pageImgs.title, 'PDF无大标题');
+  ok(!pageImgs.subtitle.includes('张三') && !pageImgs.subtitle.includes('姓名'), 'PDF副信息无姓名');
+  ok(pageImgs.subtitle.includes('项目：测试') && pageImgs.subtitle.includes('生成日期'), 'PDF副信息保留项目/月份/生成日期');
+  eq(pageImgs.summary.length, 2, 'PDF汇总只剩两项');
+  ok(pageImgs.summary[0][0] === '上班总个工' && pageImgs.summary[1][0] === '加班总小时', 'PDF汇总为个工+加班');
+  ok(!JSON.stringify(pageImgs.summary).includes('¥'), 'PDF汇总无金额');
+  ok(pageImgs.cols.includes('wage'), '显示版有当日工资列');
+  eq(pageImgs.hiddenShowWage, false, '隐藏版showWage=false');
+  ok(!pageImgs.hiddenCols.includes('wage'), '隐藏版无当日工资列');
+  ok(/^测试-\d{4}年\d{1,2}月\.pdf$/.test(pageImgs.hiddenFilename) && !/显示|隐藏|工资|工地记工|项目记工/.test(pageImgs.hiddenFilename), '隐藏版文件名只含项目月份无后缀: ' + pageImgs.hiddenFilename);
+  eq(pageImgs.hiddenFilename, pageImgs.filename, '显示/隐藏两版文件名相同（均无后缀）');
+  ok(!pageImgs.hiddenNotes.includes('¥') && !/\d+(\.\d+)?\s*元/.test(pageImgs.hiddenNotes), '隐藏版备注无金额');
+  ok(pageImgs.hiddenNotes.includes('工量 砌砖 10㎡'), '隐藏版备注保留工量数量');
+  ok(!pageImgs.hiddenNotes.includes('借支') && !pageImgs.allNotes.includes('借支'), '显示/隐藏版PDF备注均无借支字样');
+  ok(pageImgs.restRow.rest && !pageImgs.restRow.hasWork, 'PDF休息日行rest无上班（上班列显示休）');
+  ok(!pageImgs.allNotes.includes('天气不好') && !pageImgs.hiddenNotes.includes('天气不好'), 'PDF显示/隐藏版均不写休息原因');
+  ok(pageImgs.hiddenRestRow.rest, '隐藏版PDF休息日同样休');
+  pageImgs.imgs.forEach((url, i) => {
+    fs.writeFileSync(path.join(DIR, 'screenshot-2' + (2 + i) + '-pdf-show-page' + (i + 1) + '.png'),
+      Buffer.from(url.split(',')[1], 'base64'));
+  });
+  pageImgs.hiddenImgs.forEach((url, i) => {
+    fs.writeFileSync(path.join(DIR, 'screenshot-2' + (5 + i) + '-pdf-hide-page' + (i + 1) + '.png'),
+      Buffer.from(url.split(',')[1], 'base64'));
+  });
+  ok(pageImgs.imgs.length === 1 && pageImgs.hiddenImgs.length === 1, '显示/隐藏单月PDF均一页');
+  console.log('样例PDF已保存，显示版渲染图 screenshot-22，隐藏版 screenshot-25（整月一页）');
+  /* 近3月多选跨年 + 合并一份（默认隐藏） */
+  await page.evaluate(() => { window.__pdfShare = null; window.__pdfShares = null; });
+  await page.click('[data-act="share-month"]');
+  await page.waitForTimeout(350);
+  await page.click('[data-act="pdfshare-quick"][data-v="3"]');
+  await page.waitForTimeout(250);
+  const ps3 = await page.evaluate(() => ({
+    sel: [...document.querySelectorAll('.ps-month.on')].map(b => b.dataset.v),
+    txt: document.querySelector('#overlay').textContent
+  }));
+  ok(ps3.txt.includes('共 3 个月') && ps3.txt.includes(' -- '), '近3月快捷选中3个月+双小横杠范围: ' + ps3.txt.match(/已选[^共]*/)[0]);
+  await page.click('[data-act="pdfshare-gen"]');
+  await page.waitForTimeout(1500);
+  const mergedShare = await page.evaluate(() => window.__pdfShare);
+  ok(!!mergedShare && /^测试-\d{4}年\d{1,2}月 -- \d{4}年\d{1,2}月\.pdf$/.test(mergedShare.name),
+    '合并多月一份文件名项目+月份范围: ' + (mergedShare && mergedShare.name));
+  const mergedBuf = Buffer.from(mergedShare.b64, 'base64');
+  const mergedPages = Number((mergedBuf.toString('latin1').match(/\/Count (\d+)/) || [])[1]);
+  ok(mergedBuf.subarray(0, 4).toString() === '%PDF' && mergedPages === 4,
+    '合并PDF每页一月+末页总计共4页，实际' + mergedPages + '页');
+  fs.writeFileSync(path.join(DIR, '样例-合并-' + mergedShare.name), mergedBuf);
+  const mergedInfo = await page.evaluate(() => {
+    const now = new Date();
+    const keys = [0, 1, 2].map(i => {
+      const d = new Date(now.getFullYear(), now.getMonth() - (2 - i), 1);
+      return d.getFullYear() + '-' + (d.getMonth() + 1);
+    });
+    const scope = window.__jigongPdf.pdfScopeFor('calendar');
+    const rep = window.__jigongPdf.buildMergedReport(false, keys, scope);
+    return {
+      sections: rep.sections.length, rows: rep.rows.length, totals: rep.totals,
+      notes: rep.rows.map(r => r.notes.join('；')).join('|'),
+      filename: rep.filename, subtitle: rep.subtitle,
+      imgs: window.__jigongPdf.drawReportPages(rep).map(cv => cv.toDataURL('image/png'))
+    };
+  });
+  eq(mergedInfo.sections, 3, '合并报告3个分节');
+  ok(mergedInfo.rows >= 89, '合并报告逐日行数三月全: ' + mergedInfo.rows);
+  eq(mergedInfo.totals.wage, 1660, '合并总计工资只算有记录月');
+  ok(mergedInfo.subtitle.includes(' -- ') && mergedInfo.filename.includes(' -- '), '合并PDF页眉与文件名双小横杠范围: ' + mergedInfo.subtitle + ' / ' + mergedInfo.filename);
+  ok(!mergedInfo.notes.includes('¥') && !mergedInfo.notes.includes('借支'),
+    '合并隐藏版备注无金额无借支');
+  mergedInfo.imgs.forEach((url, i) => {
+    fs.writeFileSync(path.join(DIR, 'screenshot-73-pdf-merged-page' + (i + 1) + '.png'),
+      Buffer.from(url.split(',')[1], 'base64'));
+  });
+  eq(mergedInfo.imgs.length, 4, '合并PDF渲染图3月+总计共4页');
+  console.log('合并PDF渲染图 screenshot-73 共' + mergedInfo.imgs.length + '页');
+  /* 每月一份：近3月生成3份多文件分享 */
+  await page.evaluate(() => { window.__pdfShare = null; window.__pdfShares = null; });
+  await page.click('[data-act="share-month"]');
+  await page.waitForTimeout(350);
+  await page.click('[data-act="pdfshare-quick"][data-v="3"]');
+  await page.waitForTimeout(200);
+  await page.click('[data-act="pdfshare-merge"][data-v="per"]');
+  await page.waitForTimeout(200);
+  await page.click('[data-act="pdfshare-gen"]');
+  await page.waitForTimeout(1800);
+  const perShares = await page.evaluate(() => window.__pdfShares);
+  ok(Array.isArray(perShares) && perShares.length === 3
+    && perShares.every(f => /^测试-\d{4}年\d{1,2}月\.pdf$/.test(f.name)
+      && Buffer.from(f.base64, 'base64').subarray(0, 4).toString() === '%PDF'),
+    '每月一份生成3份PDF多文件分享: ' + (perShares && perShares.map(f => f.name).join(',')));
+  /* 全年快捷 + 手动取消一个月 */
+  await page.click('[data-act="share-month"]');
+  await page.waitForTimeout(350);
+  await page.click('[data-act="pdfshare-quick"][data-v="year"]');
+  await page.waitForTimeout(250);
+  const yearSel = await page.evaluate(() => {
+    const now = new Date();
+    return { n: document.querySelectorAll('.ps-month.on').length,
+      cur: now.getMonth() + 1, txt: document.querySelector('#overlay').textContent };
+  });
+  eq(yearSel.n, yearSel.cur, '全年快捷选今年已到月份');
+  await page.evaluate(() => {
+    const now = new Date();
+    document.querySelector('[data-act="pdfshare-month"][data-v="'
+      + now.getFullYear() + '-' + (now.getMonth() + 1) + '"]').click();
+  });
+  await page.waitForTimeout(250);
+  ok(await page.evaluate(() =>
+    document.querySelectorAll('.ps-month.on').length) === yearSel.cur - 1,
+    '手动取消一个月生效');
+  /* 深色选月份页 */
+  await page.evaluate(() => document.documentElement.dataset.appearance = 'dark');
+  await page.waitForTimeout(250);
+  const psDark = await page.evaluate(() => ({
+    panel: getComputedStyle(document.querySelector('.ps-panel')).backgroundColor,
+    month: getComputedStyle(document.querySelector('.ps-month:not(.on)')).backgroundColor,
+    txt: document.querySelector('#overlay').textContent
+  }));
+  ok(psDark.panel === 'rgb(30, 33, 38)' && psDark.month === 'rgb(38, 42, 48)',
+    '深色选月份页无白底: ' + JSON.stringify(psDark.panel) + ' ' + psDark.month);
+  await shot('74-pdfshare-dark');
+  await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
+  await back();
+  await page.waitForTimeout(300);
+  /* 统计页分享同样进选月份页，项目范围跟随统计筛选 */
+  await page.evaluate(() => { window.__pdfShare = null; });
+  await page.click('[data-act="tab"][data-tab="stats"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="share-stats"]');
+  await page.waitForTimeout(350);
+  ok((await text('#overlay')).includes('生成 PDF')
+    && await page.evaluate(() =>
+      document.querySelector('[data-act="pdfshare-wage"][data-v="hide"]').classList.contains('on')),
+    '统计分享进选月份页默认隐藏');
+  await page.click('[data-act="pdfshare-wage"][data-v="show"]');
+  await page.waitForTimeout(200);
+  await page.click('[data-act="pdfshare-gen"]');
+  await page.waitForTimeout(900);
+  const statsPdf = await page.evaluate(() => window.__pdfShare);
+  ok(!!statsPdf && /^全部项目-\d{4}年\d{1,2}月\.pdf$/.test(statsPdf.name) && !/显示|隐藏|工资|工地记工|项目记工/.test(statsPdf.name), '统计版PDF文件名只含项目月份无后缀: ' + (statsPdf && statsPdf.name));
   ok(Buffer.from(statsPdf.b64, 'base64').subarray(0, 4).toString() === '%PDF', '统计PDF文件头正确');
   const statsNotes = await page.evaluate(() => [true, false].map(w =>
     window.__jigongPdf.buildStatsReport(w).rows.map(r => r.notes.join('；')).join('|')));
   ok(!statsNotes[0].includes('借支') && !statsNotes[1].includes('借支'), '统计版PDF显示/隐藏备注均无借支字样');
-  /* 金额隐藏时默认推荐隐藏工资，选隐藏生成无金额PDF */
+  /* 金额隐藏时分享仍默认隐藏，生成无金额PDF */
   await page.click('[data-act="tab"][data-tab="calendar"]');
   await page.waitForTimeout(300);
   await page.click('[data-act="toggle-eye"]');
@@ -10,26 +178,18 @@
   await page.evaluate(() => { window.__pdfShare = null; });
   await page.click('[data-act="share-month"]');
   await page.waitForTimeout(300);
-  ok((await text('#sheet')).includes('隐藏工资生成'), '金额隐藏时仍弹选择sheet');
-  ok(await page.evaluate(() => document.querySelector('[data-act="pdf-gen"][data-v="hide"]').classList.contains('on')),
-    '金额隐藏时默认高亮隐藏工资生成');
-  ok(!(await page.evaluate(() => window.__pdfShare)), '选择前不生成PDF');
-  await page.click('[data-act="pdf-gen"][data-v="hide"]');
+  ok(await page.evaluate(() =>
+    document.querySelector('[data-act="pdfshare-wage"][data-v="hide"]').classList.contains('on')),
+    '金额隐藏时默认隐藏工资');
+  ok(!(await page.evaluate(() => window.__pdfShare)), '生成前不生成PDF');
+  await page.click('[data-act="pdfshare-gen"]');
   await page.waitForTimeout(900);
   const hiddenShare = await page.evaluate(() => window.__pdfShare);
-  ok(!!hiddenShare, '选隐藏工资生成PDF');
+  ok(!!hiddenShare, '隐藏工资生成PDF');
   ok(/^测试-\d{4}年\d{1,2}月\.pdf$/.test(hiddenShare.name) && !/显示|隐藏|工资|工地记工|项目记工/.test(hiddenShare.name), '隐藏版PDF文件名无显示隐藏后缀: ' + hiddenShare.name);
   const hiddenBuf = Buffer.from(hiddenShare.b64, 'base64');
   ok(hiddenBuf.subarray(0, 4).toString() === '%PDF' && hiddenBuf.length > 50000, '隐藏版PDF文件有效');
   fs.writeFileSync(path.join(DIR, '样例-' + hiddenShare.name), hiddenBuf);
-  /* 记住上次选择：再开sheet默认高亮隐藏 */
-  await page.evaluate(() => { window.__pdfShare = null; });
-  await page.click('[data-act="share-month"]');
-  await page.waitForTimeout(350);
-  ok(await page.evaluate(() => document.querySelector('[data-act="pdf-gen"][data-v="hide"]').classList.contains('on')),
-    '记住上次隐藏工资选择');
-  await back();
-  await page.waitForTimeout(300);
   await page.click('[data-act="toggle-eye"]');
   await page.waitForTimeout(200);
 
@@ -442,13 +602,25 @@
     getComputedStyle(document.documentElement).getPropertyValue('--primary').trim())) === '#118bff',
     '无主题字段旧数据默认经典蓝');
 
+  const openBackupSettings = async (pg) => { pg = pg || page;
+    await pg.click('[data-act="backup-settings-open"]'); await pg.waitForTimeout(350); };
+  const closeBackupSettings = async (pg) => { pg = pg || page;
+    await pg.evaluate(() => window.handleBack()); await pg.waitForTimeout(450); };
+
   /* ===== v1.0.15 自动备份防丢 ===== */
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(300);
   const mineTxt = await text('#page');
   ok((await page.title()) === '项目记工', 'app 更名为项目记工');
-  ok(mineTxt.includes('自动备份') && mineTxt.includes('从自动备份恢复')
-    && mineTxt.includes('记工自动备份.json'), '我的页含自动备份/恢复入口与文件位置');
+  ok(mineTxt.includes('备份设置') && !mineTxt.includes('导出备份')
+    && !mineTxt.includes('从自动备份恢复'), '我的页只显示备份设置一项');
+  await openBackupSettings();
+  const bkTxt = await text('#overlay');
+  const bkIcons = await page.evaluate(() => document.querySelectorAll('#overlay .bk-ico').length);
+  ok(['导出备份','导入备份','自动备份','备份位置','从自动备份恢复'].every(t => bkTxt.includes(t))
+    && bkTxt.includes('把备份文件发到微信或保存') && bkTxt.includes('用自动备份覆盖当前数据')
+    && bkIcons === 5, '备份设置二级页五项彩色图标+说明: icons=' + bkIcons);
+  await shot('68-backup-settings-light');
   await page.evaluate(() => {
     window.__abCapture = null;
     window.AndroidBridge = {
@@ -465,14 +637,17 @@
     const data = cap ? JSON.parse(cap.text) : null;
     return { name: cap && cap.name, projects: data && data.projects.length,
       records: data && data.records.length, theme: data && data.theme,
-      status: document.querySelector('#page').textContent.includes('上次备份') };
+      status: document.querySelector('#overlay').textContent.includes('上次备份')
+        && document.querySelector('#page').textContent.includes('上次自动备份') };
   });
   ok(ab.name === '记工自动备份.json' && ab.projects >= 1 && ab.records >= 1 && ab.theme,
     '手动自动备份内容完整（含项目/记录/主题）: ' + JSON.stringify(ab));
-  ok(ab.status, '我的页显示上次自动备份时间与状态');
+  ok(ab.status, '二级页状态与我的页入口均显示上次自动备份时间');
   await shot('41-mine-autobackup');
   /* 数据变更防抖约2秒后自动备份更新 */
   await page.evaluate(() => { window.__abCapture = null; });
+  await closeBackupSettings();
+  ok(!(await page.evaluate(() => document.getElementById('overlay').classList.contains('show'))), '备份设置返回逐层退回我的页');
   await page.click('[data-act="toggle-role"]');
   await page.waitForTimeout(2600);
   const ab2 = await page.evaluate(() => window.__abCapture
@@ -505,6 +680,7 @@
       readAutoBackup: () => window.__abCapture.text
     };
   }, goodState);
+  await openBackupSettings();
   await page.click('[data-act="restore-auto-backup"]');
   await page.waitForTimeout(350);
   const restoreSheet = await text('#sheet');
@@ -536,9 +712,12 @@
   /* ===== 自定义备份位置（v1.0.24 选文件保存位置，假桥模拟） ===== */
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(300);
-  ok((await text('#page')).includes('备份位置')
-    && (await text('#page')).includes('下载文件夹 / 记工自动备份.json'),
-    '我的页备份位置行默认显示下载文件夹');
+  ok((await text('#page')).includes('备份设置')
+    && (await text('#page')).includes('上次自动备份'), '我的页备份设置入口显示上次自动备份时间');
+  await openBackupSettings();
+  ok((await text('#overlay')).includes('备份位置')
+    && (await text('#overlay')).includes('下载文件夹 / 记工自动备份.json'),
+    '备份设置页备份位置行默认显示下载文件夹');
   const installFakeBridge = () => page.evaluate(() => {
     window.__fileCapture = null; window.__dirCapture = null;
     window.AndroidBridge = {
@@ -595,148 +774,3 @@
   const dirSheet = await text('#sheet');
   ok(dirSheet.includes('备份位置') && dirSheet.includes('选择任意文件夹')
     && dirSheet.includes('使用默认下载文件夹'),
-    '备份位置 sheet 含选择任意文件夹/恢复默认');
-  ok(dirSheet.includes('记工自动备份.json') && dirSheet.includes('任意位置')
-    && dirSheet.includes('微信目录') && dirSheet.includes('所有文件访问'),
-    '备份位置 sheet 写明任意位置浏览与授权说明');
-  await shot('53-backup-dir-guide');
-  await page.evaluate(() => window.__backupFilePickFailed('没选上备份位置，请选一个位置后点保存'));
-  await page.waitForTimeout(200);
-  ok((await text('#toast')).includes('没选上备份位置'), '选位置失败回调有明确提示不静默');
-  /* v1.0.24 内置浏览器：浏览任意目录→新建→选定→自动备份写该路径→恢复 */
-  await page.click('[data-act="backup-browse"]');
-  await page.waitForTimeout(300);
-  const browseTxt = await text('#sheet');
-  ok(browseTxt.includes('选择备份文件夹') && browseTxt.includes('Download')
-    && browseTxt.includes('Tencent') && browseTxt.includes('Documents')
-    && browseTxt.includes('新建文件夹') && browseTxt.includes('备份到此文件夹'),
-    '内置浏览器列出全部文件夹可进可新建可选');
-  await shot('54-backup-browser');
-  await page.click('[data-act="backup-browse-dir"][data-v="/storage/emulated/0/Tencent"]');
-  await page.waitForTimeout(300);
-  ok((await text('#sheet')).includes('MicroMsg') && (await text('#sheet')).includes('上一级'),
-    '可进入任意子文件夹并返回上一级');
-  await page.click('[data-act="backup-mkdir"]');
-  await page.waitForTimeout(300);
-  await page.fill('#sheet-input', '记工备份');
-  await page.click('[data-act="confirm-ok"]');
-  await page.waitForTimeout(300);
-  ok((await text('#sheet')).includes('/storage/emulated/0/Tencent/记工备份'),
-    '新建文件夹后进入新目录');
-  await page.click('[data-act="backup-use-dir"]');
-  await page.waitForTimeout(2600);
-  const pathCap = await page.evaluate(() => window.__pathCapture && {
-    dir: window.__pathCapture.dir,
-    inState: JSON.parse(window.__pathCapture.text).backupDirPath,
-    page: document.querySelector('#page').textContent });
-  ok(pathCap && pathCap.dir === '/storage/emulated/0/Tencent/记工备份'
-    && pathCap.inState === '/storage/emulated/0/Tencent/记工备份'
-    && pathCap.page.includes('/storage/emulated/0/Tencent/记工备份/记工自动备份.json'),
-    '选定任意文件夹后自动备份写该路径且状态显示完整路径');
-  await page.click('[data-act="restore-auto-backup"]');
-  await page.waitForTimeout(350);
-  ok((await text('#sheet')).includes('/storage/emulated/0/Tencent/记工备份/记工自动备份.json'),
-    '恢复来源为任意选定位置');
-  await page.click('[data-act="confirm-ok"]');
-  await page.waitForTimeout(500);
-  ok((await text('#page')).includes('任意位置恢复'), '从任意位置恢复成功');
-  /* 系统选择器备选仍可用 */
-  await page.click('[data-act="backup-dir-open"]');
-  await page.waitForTimeout(300);
-  await page.click('[data-act="backup-dir-pick"]');
-  await page.waitForTimeout(2600); /* 选完 save 触发防抖自动备份覆写所选文件 */
-  const fileCap = await page.evaluate(() => window.__fileCapture && {
-    uri: window.__fileCapture.uri, name: window.__fileCapture.name,
-    inState: JSON.parse(window.__fileCapture.text).backupFileUri,
-    page: document.querySelector('#page').textContent
-  });
-  ok(fileCap && fileCap.uri === 'content://doc/backup-file'
-    && fileCap.name === '记工自动备份.json'
-    && fileCap.inState === 'content://doc/backup-file',
-    '选保存位置后自动备份覆写所选文件且 URI 进备份数据');
-  ok(fileCap.page.includes('备份位置') && fileCap.page.includes('上次备份')
-    && fileCap.page.includes('记工自动备份.json'),
-    '状态行显示实际写入位置为所选备份文件');
-  /* 恢复优先读自定义备份文件 */
-  await page.click('[data-act="restore-auto-backup"]');
-  await page.waitForTimeout(350);
-  ok((await text('#sheet')).includes('「记工自动备份.json」自动备份'),
-    '恢复确认注明来源为自定义备份文件');
-  await page.click('[data-act="confirm-ok"]');
-  await page.waitForTimeout(500);
-  ok((await text('#page')).includes('文件恢复'), '从自定义备份文件恢复成功');
-  /* 自定义文件失效：写入回退下载文件夹并提示重新选择 */
-  await page.evaluate(() => {
-    window.AndroidBridge.autoBackupToFile = (uri, name, text) => setTimeout(
-      () => window.__autoBackupResult(true, '下载文件夹', true), 30);
-    window.AndroidBridge.readAutoBackupFromFile = () => '';
-  });
-  await page.click('[data-act="auto-backup-now"]');
-  await page.waitForTimeout(500);
-  const failTxt = await text('#page');
-  ok(failTxt.includes('下载文件夹') && failTxt.includes('自定义位置失效') && failTxt.includes('重新选择备份文件夹'),
-    '自定义备份文件失效时回退下载文件夹且状态提示重新选择');
-  await page.click('[data-act="restore-auto-backup"]');
-  await page.waitForTimeout(350);
-  const fbSheet = await text('#sheet');
-  ok(fbSheet.includes('自定义位置失效') && fbSheet.includes('下载文件夹'),
-    '恢复回退下载文件夹时明确提示');
-  await page.click('[data-act="confirm-ok"]');
-  await page.waitForTimeout(500);
-  ok((await text('#page')).includes('下载回退'), '回退下载文件夹恢复成功');
-  /* 旧版文件夹 URI 兼容：只有 backupDirUri 时仍写/读旧文件夹 */
-  await page.evaluate(() => {
-    const s = JSON.parse(localStorage.getItem('jigong_v1'));
-    s.backupFileUri = ''; s.backupFileName = '';
-    s.backupDirUri = 'content://tree/test-dir'; s.backupDirName = '记工备份';
-    localStorage.setItem('jigong_v1', JSON.stringify(s));
-    localStorage.setItem('jigong_v1_bak', JSON.stringify(s));
-  });
-  await page.reload();
-  await page.waitForTimeout(500);
-  await installFakeBridge();
-  await page.click('[data-act="tab"][data-tab="mine"]');
-  await page.waitForTimeout(300);
-  ok((await text('#page')).includes('记工备份 / 记工自动备份.json'),
-    '旧文件夹位置显示兼容');
-  await page.click('[data-act="auto-backup-now"]');
-  await page.waitForTimeout(500);
-  const dirCap = await page.evaluate(() => window.__dirCapture && window.__dirCapture.uri);
-  ok(dirCap === 'content://tree/test-dir', '旧文件夹 URI 仍可自动备份写入');
-  await page.click('[data-act="restore-auto-backup"]');
-  await page.waitForTimeout(350);
-  ok((await text('#sheet')).includes('记工备份 / 记工自动备份.json'),
-    '旧文件夹恢复来源兼容');
-  await page.click('[data-act="confirm-ok"]');
-  await page.waitForTimeout(500);
-  ok((await text('#page')).includes('旧文件夹恢复'), '从旧文件夹恢复成功');
-  /* 恢复默认下载文件夹 */
-  await page.click('[data-act="backup-dir-open"]');
-  await page.waitForTimeout(300);
-  await page.click('[data-act="backup-dir-default"]');
-  await page.waitForTimeout(400);
-  const defState = await page.evaluate(() => {
-    const s = JSON.parse(localStorage.getItem('jigong_v1'));
-    return { fileUri: s.backupFileUri, dirUri: s.backupDirUri, dirPath: s.backupDirPath,
-      page: document.querySelector('#page').textContent };
-  });
-  ok(defState.fileUri === '' && defState.dirUri === '' && defState.dirPath === ''
-    && defState.page.includes('下载文件夹 / 记工自动备份.json'),
-    '可恢复默认下载文件夹');
-
-  /* ===== v1.0.28 iOS 删除自定义备份位置：只保留默认本机 Documents =====
-     独立页面以 iOS 桥在 documentStart 注入（同真机 WKUserScript），
-     预置旧自定义位置+失效标记，启动应自动清理。 */
-  const iosPage = await browser.newPage({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2 });
-  iosPage.on('pageerror', e => errors.push('ios: ' + String(e)));
-  await iosPage.route('https://api.github.com/**', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: '{"tag_name":"v0.0.1","assets":[]}' }));
-  await iosPage.addInitScript(() => {
-    const std = price => ({ hours: 8, price, otHours: 6, otMode: 'gong', otHourPrice: Math.round(price / 6 * 100) / 100 });
-    const seed = {
-      role: 'worker', nickname: '苹果工友', sort: 'created', hideMoney: false, theme: 'blue',
-      calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null,
-      backupDirUri: 'b64-ios-dir', backupDirName: '记工备份',
-      backupFileUri: 'b64-ios-file', backupFileName: '记工备份 / 记工自动备份.json',
-      backupDirPath: '/old/path', teamWorkers: [],
-      projects: [{ id: 'ip1', name: '未命名', type: 'personal', createdAt: 1, workers: [], dian: std(500), bao: std(260) }],

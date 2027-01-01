@@ -1,3 +1,284 @@
+        a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        a.download = f.name; a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+      }, idx * 350);
+    });
+  }
+}
+function generatePdfShare() {
+  if (pdfShareGenerating) return;
+  var keys = sortMonthKeys(pdfShare.selected);
+  if (!keys.length) { toast('先选月份'); return; }
+  var scope = pdfScopeFor(pdfShare.source);
+  var showWage = pdfShare.showWage, merge = pdfShare.merge;
+  pdfShareGenerating = true;
+  popOverlay(); /* 生成后回原页，系统分享窗随后弹出 */
+  var reports = merge
+    ? [buildMergedReport(showWage, keys, scope)]
+    : keys.map(function (k) {
+        var p = parseMonthKey(k); return buildMonthReport(showWage, scope, p[0], p[1]);
+      });
+  var files = [], failures = [];
+  function step(i) {
+    if (i >= reports.length) { finish(); return; }
+    toast(reports.length > 1
+      ? '正在生成 ' + (i + 1) + '/' + reports.length + '：' + reports[i].filename
+      : '正在生成 PDF…');
+    setTimeout(function () {
+      try {
+        files.push({ name: reports[i].filename,
+          base64: bytesToBase64(generatePdfBytes(reports[i])) });
+      } catch (e) { failures.push(reports[i].filename); }
+      step(i + 1);
+    }, 30);
+  }
+  function finish() {
+    pdfShareGenerating = false;
+    if (files.length) {
+      try { sharePdfFiles(files); } catch (e) { failures.push('分享'); }
+    }
+    if (files.length > 1 || failures.length) {
+      toast(files.length
+        ? '已生成 ' + files.length + ' 份 PDF' + (failures.length ? '，失败：' + failures.join('、') : '')
+        : 'PDF 生成失败：' + failures.join('、'));
+    }
+  }
+  step(0);
+}
+/* 供 UI 测试生成样例 PDF 验证 */
+window.__jigongPdf = {
+  buildCalendarReport: buildCalendarReport, buildStatsReport: buildStatsReport,
+  buildWorkerReport: buildWorkerReport, buildWorkerReportFor: buildWorkerReportFor,
+  generatePdfBytes: generatePdfBytes, drawReportPages: drawReportPages, pdfColumns: pdfColumns,
+  buildMonthReport: buildMonthReport, buildMergedReport: buildMergedReport, pdfScopeFor: pdfScopeFor,
+  bytesToBase64: bytesToBase64
+};
+
+/* ================= 主页面渲染 ================= */
+function render(dir) {
+  renderTabbar();
+  var page = $('#page');
+  if (ui.tab === 'calendar') page.innerHTML = viewCalendar();
+  else if (ui.tab === 'stats') page.innerHTML = viewStats();
+  else if (ui.tab === 'projects') page.innerHTML = viewProjects();
+  else page.innerHTML = viewMine();
+  bindPage();
+  page.scrollTop = 0;
+  if (dir) { /* 切页方向滑动：去右边 tab 新页从右入，去左边从左入 */
+    slideEl(page, dir > 0 ? 36 : -36, 260);
+    window.__lastPageAnim = { type: 'tab', dir: dir, at: Date.now() };
+  }
+}
+var TAB_ICONS = {
+  calendar: '<rect x="3.5" y="5" width="17" height="16" rx="3.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'
+    + '<path d="M7.5 14h.01M12 14h.01M16.5 14h.01M7.5 17.5h.01M12 17.5h.01"/>',
+  stats: '<path d="M4 20.5h16"/><path d="M7 20.5v-6M12 20.5V6M17 20.5v-9"/>',
+  projects: '<path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h4l2.2 2.6H18a2.5 2.5 0 0 1 2.5 2.5v7.4A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.5z"/>',
+  mine: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c1.2-3.4 3.9-5 7-5s5.8 1.6 7 5"/>'
+};
+var lastTabIdx = -1;
+/* 底栏 DOM 只建一次、之后原地更新选中态：每次 render 重建 innerHTML 会让
+   透镜/高亮胶囊的动画状态丢失、rAF 回调指向已销毁节点，真机上表现为
+   气泡残留、高亮停在旧 tab、切页重影。常驻 DOM 后这些状态始终一致。 */
+function renderTabbar() {
+  var tabs = [['calendar', '日历'], ['stats', '统计'], ['projects', '项目'], ['mine', '我的']];
+  var idx = 0;
+  tabs.forEach(function (t, i) { if (ui.tab === t[0]) idx = i; });
+  var bar = $('#tabbar');
+  if (!bar.querySelector('.tab-pill')) {
+    bar.innerHTML =
+      '<div class="tab-pill"><div class="tab-glider"></div>'
+      + '<div class="tab-lens"><div class="lens-clone">'
+      + tabs.map(function (t) {
+          return '<div class="clone-btn" data-tab="' + t[0] + '" aria-hidden="true">'
+            + '<svg viewBox="0 0 24 24" aria-hidden="true">' + TAB_ICONS[t[0]] + '</svg>'
+            + '<span>' + t[1] + '</span></div>';
+        }).join('')
+      + '</div></div>'
+      + tabs.map(function (t) {
+          return '<button data-act="tab" data-tab="' + t[0] + '" aria-label="' + t[1] + '" class="tab-btn">'
+            + '<svg viewBox="0 0 24 24" aria-hidden="true">' + TAB_ICONS[t[0]] + '</svg>'
+            + '<span>' + t[1] + '</span></button>';
+        }).join('')
+      + '</div>'
+      + '<button class="plus" data-act="quick-add" aria-label="记一笔">'
+      + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>';
+    var g0 = bar.querySelector('.tab-glider');
+    g0.style.transition = 'none';
+    g0.style.transform = 'translateX(' + (idx * 100) + '%)';
+    void g0.offsetWidth;
+    g0.style.transition = '';
+  }
+  bar.querySelectorAll('.tab-btn').forEach(function (b, i) {
+    b.classList.toggle('on', i === idx);
+  });
+  /* 拖动中高亮胶囊由透镜独占（CSS 隐藏），这里只同步位置不抢显示；
+     非拖动时胶囊滑到当前 tab（点按切换的滑动动画） */
+  var glider = bar.querySelector('.tab-glider');
+  if (glider) glider.style.transform = 'translateX(' + (idx * 100) + '%)';
+  lastTabIdx = idx;
+}
+
+/* ---------- 底栏拖动玻璃透镜 ----------
+   按住胶囊横拖：透镜气泡弹簧跟随手指，覆盖的 tab 放大变蓝，高亮胶囊吸附，
+   跨 tab 轻震；松手切换到手指所在 tab，拖回原 tab 不切换；点按照旧。
+   只拦截胶囊区域（touch-action:none），加号不参与。 */
+var TAB_ORDER = ['calendar', 'stats', 'projects', 'mine'];
+var lensDrag = null, suppressTabClickUntil = 0;
+/* 大透镜放大镜状态：cx=透镜中心(相对胶囊左缘)，弹簧跟随手指目标 tx；
+   s=出现/收缩缩放，op=不透明度，stretch=液态拉伸，mode: drag|release */
+var LENS_MAG = 1.35;
+var lensAnim = { cx: 0, vx: 0, tx: 0, s: 0.6, vs: 0, ts: 0.6, op: 0, top: 0,
+  stretch: 1, raf: 0, lastT: 0, mode: '', W: 98, H: 72, tabW: 75, releaseAt: 0 };
+function lensRender() {
+  var lens = $('#tabbar .tab-lens');
+  if (!lens) return;
+  var a = lensAnim;
+  var sx = a.s * a.stretch, sy = a.s * (2 - a.stretch) * 0.5 + a.s * 0.5;
+  lens.style.transform = 'translateX(' + (a.cx - a.W / 2).toFixed(1) + 'px) scale('
+    + sx.toFixed(3) + ',' + sy.toFixed(3) + ')';
+  lens.style.opacity = a.op.toFixed(3);
+  /* 克隆层同步：原 tab 行坐标 p 映射到透镜内 t + MAG*p（等比放大不变形），
+     透镜中心对准的原位置 (cx-5, 27) 恰落在椭圆中心，真放大镜 */
+  var clone = lens.querySelector('.lens-clone');
+  if (clone) {
+    var tx = a.W / 2 - LENS_MAG * (a.cx - 5);
+    var ty = a.H / 2 - LENS_MAG * 27;
+    clone.style.transform = 'translate(' + tx.toFixed(1) + 'px,' + ty.toFixed(1)
+      + 'px) scale(' + LENS_MAG + ')';
+  }
+}
+function lensLoop(t) {
+  var a = lensAnim;
+  var dt = Math.min(0.032, Math.max(0.001, (t - (a.lastT || t)) / 1000));
+  a.lastT = t;
+  /* 弹簧积分：位置刚度/阻尼调到轻微滞后+回弹不飘；缩放更弹（overshoot） */
+  var ax = 210 * (a.tx - a.cx) - 24 * a.vx;
+  a.vx += ax * dt; a.cx += a.vx * dt;
+  var as = 320 * (a.ts - a.s) - 21 * a.vs;
+  a.vs += as * dt; a.s += a.vs * dt;
+  a.op += (a.top - a.op) * Math.min(1, dt * 22);
+  /* 液态拉伸：在基础椭圆（宽高比约 1.36）上叠加，快速拖最高约 1.55，
+     停下回弹到基础椭圆 */
+  var targetStretch = 1 + Math.min(0.09, Math.abs(a.vx) / 3200);
+  a.stretch += (targetStretch - a.stretch) * Math.min(1, dt * 14);
+  lensRender();
+  var settled = Math.abs(a.tx - a.cx) < 0.4 && Math.abs(a.vx) < 8
+    && Math.abs(a.ts - a.s) < 0.01 && Math.abs(a.top - a.op) < 0.02;
+  if (a.mode === 'release'
+      && ((a.s < 0.72 && a.op < 0.25) || t - a.releaseAt > 300)) {
+    lensFinalHide();
+    return;
+  }
+  if (!settled || a.mode === 'drag') {
+    a.raf = requestAnimationFrame(lensLoop);
+  } else { a.raf = 0; a.lastT = 0; }
+}
+function lensKick() {
+  if (!lensAnim.raf) { lensAnim.lastT = 0; lensAnim.raf = requestAnimationFrame(lensLoop); }
+}
+function lensIdxAt(drag, clientX) {
+  var rel = clientX - drag.rect.left - 5;
+  var idx = Math.floor(rel / drag.tabW);
+  return Math.max(0, Math.min(3, idx));
+}
+function lensApplyIdx(drag, idx, vibrateIt) {
+  if (drag.idx === idx) return;
+  drag.idx = idx;
+  document.querySelectorAll('#tabbar .tab-btn')
+    .forEach(function (b, i) { b.classList.toggle('lens-on', i === idx); });
+  document.querySelectorAll('#tabbar .lens-clone .clone-btn')
+    .forEach(function (b, i) { b.classList.toggle('on', i === idx); });
+  if (vibrateIt) { try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) {} }
+}
+function lensCenterClamped(drag, clientX) {
+  var center = clientX - drag.rect.left;
+  return Math.max(5 + drag.tabW / 2, Math.min(5 + drag.tabW * 3.5, center));
+}
+function lensMoveTo(drag, clientX) {
+  lensAnim.tx = lensCenterClamped(drag, clientX);
+  lensKick();
+}
+/* 彻底清理：visibility hidden + opacity 0，绝不残留 */
+function lensFinalHide() {
+  var a = lensAnim;
+  a.raf = 0; a.lastT = 0; a.mode = ''; a.op = 0; a.top = 0; a.s = 0.6; a.ts = 0.6;
+  a.vx = 0; a.vs = 0; a.stretch = 1;
+  var lens = $('#tabbar .tab-lens');
+  if (lens) { lens.classList.remove('show'); lens.style.opacity = '0'; }
+  document.querySelectorAll('#tabbar .tab-btn.lens-on')
+    .forEach(function (b) { b.classList.remove('lens-on'); });
+  document.querySelectorAll('#tabbar .lens-clone .clone-btn.on')
+    .forEach(function (b) { b.classList.remove('on'); });
+  var bar = $('#tabbar'); if (bar) bar.classList.remove('dragging');
+}
+/* 松手：透镜吸附到落点 tab 中心并回弹收缩消失，高亮胶囊淡入接替 */
+function lensRelease(targetIdx) {
+  var a = lensAnim;
+  a.mode = 'release';
+  a.releaseAt = performance.now();
+  a.tx = 5 + a.tabW * (targetIdx + 0.5);
+  a.ts = 0.68; a.top = 0;
+  var bar = $('#tabbar'); if (bar) bar.classList.remove('dragging');
+  lensKick();
+}
+function initTabbarDrag() {
+  var bar = $('#tabbar');
+  bar.addEventListener('pointerdown', function (ev) {
+    var pill = ev.target.closest ? ev.target.closest('.tab-pill') : null;
+    if (!pill || lensDrag) return;
+    var rect = pill.getBoundingClientRect();
+    var tabW = (rect.width - 10) / 4;
+    lensDrag = {
+      id: ev.pointerId, startX: ev.clientX, moved: false, idx: -1,
+      rect: rect, tabW: tabW, pill: pill
+    };
+    /* 按下不立即出透镜：点按不闪，确认横拖（>8px）后才弹性放大出现；
+       也不立即捕获指针，避免点按 click 被重定向到胶囊而失效。 */
+  });
+  bar.addEventListener('pointermove', function (ev) {
+    if (!lensDrag || ev.pointerId !== lensDrag.id) return;
+    if (!lensDrag.moved) {
+      if (Math.abs(ev.clientX - lensDrag.startX) <= 8) return;
+      lensDrag.moved = true;
+      try { lensDrag.pill.setPointerCapture(ev.pointerId); } catch (e) {}
+      bar.classList.add('dragging'); /* 隐藏高亮胶囊，透镜独占高亮 */
+      var lens = lensDrag.pill.querySelector('.tab-lens');
+      var a = lensAnim;
+      /* 横向椭圆（412 宽约 98×72，360 宽等比约 86×63，宽高比约 1.36），
+         高只略超胶囊，宽约覆盖一个多 tab */
+      a.W = Math.round(Math.max(86, Math.min(100, lensDrag.tabW * 1.31)));
+      a.H = Math.round(Math.max(63, Math.min(74, lensDrag.tabW * 0.96)));
+      a.tabW = lensDrag.tabW;
+      a.mode = 'drag';
+      a.cx = a.tx = lensCenterClamped(lensDrag, ev.clientX);
+      a.vx = 0; a.s = 0.6; a.vs = 0; a.ts = 1; a.op = 0; a.top = 1; a.stretch = 1;
+      if (lens) {
+        lens.style.width = a.W + 'px';
+        lens.style.height = a.H + 'px';
+        lens.style.top = ((lensDrag.rect.height - a.H) / 2) + 'px';
+        var clone = lens.querySelector('.lens-clone');
+        if (clone) clone.style.width = (lensDrag.tabW * 4) + 'px';
+        lens.classList.add('show');
+      }
+      lensRender();
+      lensDrag.idx = -1;
+      lensKick();
+    }
+    lensMoveTo(lensDrag, ev.clientX);
+    lensApplyIdx(lensDrag, lensIdxAt(lensDrag, ev.clientX), true);
+  });
+  function endDrag(ev, cancelled) {
+    if (!lensDrag || ev.pointerId !== lensDrag.id) return;
+    var drag = lensDrag; lensDrag = null;
+    if (!drag.moved) return; /* 点按：交给 click 切换，全程无透镜 */
+    suppressTabClickUntil = Date.now() + 500;
+    var targetTab = TAB_ORDER[drag.idx];
+    var landIdx = (cancelled || !targetTab) ? TAB_ORDER.indexOf(ui.tab) : drag.idx;
+    /* 高亮胶囊先瞬移到落点（禁过渡），透镜收缩落位时淡入接替 */
+    var glider = $('#tabbar .tab-glider');
+    if (glider) {
+      glider.style.transition = 'none';
       glider.style.transform = 'translateX(' + (landIdx * 100) + '%)';
       void glider.offsetWidth;
       glider.style.transition = '';
@@ -19,12 +300,13 @@ function viewCalendar() {
   var y = ui.calY, m = ui.calM, today = new Date();
   var range = monthRange(y, m);
   var cp = calProject();
-  var sum = summarize(state.records, state.projects, { range: range, projectId: cp ? cp.id : null });
+  var sum = summarize(state.records, state.projects,
+    { range: range, projectId: cp ? cp.id : null, personalOnly: state.role !== 'leader' });
   var gong = round2(sum.dian.gong + sum.bao.gong), ot = round2(sum.dian.ot + sum.bao.ot);
   var hasRec = sum.wage > 0 || sum.liang.count > 0 || gong > 0;
   /* 每日标记：工钱（蓝）/ 休息红「休」/ 加班时长（橙，隐藏金额时仍显示）。
      两行标记槽位始终预留，格高统一、切月不跳动。 */
-  var marks = calDayMarks(state.records, range, cp ? cp.id : null);
+  var marks = calDayMarks(state.records, range, cp ? cp.id : null, null, state.role !== 'leader');
   hasRec = hasRec || Object.keys(marks).some(function (k) { return marks[k].rest; });
   var first = new Date(y, m - 1, 1);
   var lead = (first.getDay() + 6) % 7; /* 周一开头 */
@@ -52,21 +334,21 @@ function viewCalendar() {
   }
   var isCurMonth = (y === today.getFullYear() && m === today.getMonth() + 1);
   return ''
-  + '<div class="topbar"><div class="side" style="min-width:44px"></div>'
-  +   '<div class="cal-head" style="flex:1">'
+  + '<div class="page-head">'
+  +   '<div class="export-row starry-row"><div class="starry-deco" aria-hidden="true"><svg viewBox="0 0 238 46" preserveAspectRatio="xMinYMid meet"><path class="orbit" d="M6 40 Q 90 -14 232 26"/><path class="constel" d="M38 30 L74 14 L112 24 L150 9 L188 19"/><circle class="node-halo" cx="38" cy="30" r="4.6"/><circle class="node" cx="38" cy="30" r="2.1"/><circle class="node-halo" cx="74" cy="14" r="4.6"/><circle class="node" cx="74" cy="14" r="2.1"/><circle class="node-halo" cx="112" cy="24" r="4.6"/><circle class="node" cx="112" cy="24" r="2.1"/><circle class="node-halo" cx="150" cy="9" r="4.6"/><circle class="node" cx="150" cy="9" r="2.1"/><circle class="node-halo" cx="188" cy="19" r="4.6"/><circle class="node" cx="188" cy="19" r="2.1"/><circle class="tw d0" cx="12" cy="22" r="1.2"/><circle class="tw d1" cx="24" cy="12" r="1"/><circle class="tw d2" cx="56" cy="34" r="1.1"/><circle class="tw d3" cx="92" cy="10" r="1.3"/><circle class="tw d0" cx="128" cy="34" r="1"/><circle class="tw d1" cx="166" cy="28" r="1.2"/><circle class="tw d2" cx="202" cy="34" r="1"/><circle class="tw d3" cx="214" cy="8" r="1.1"/><circle class="tw d0" cx="100" cy="38" r="0.9"/><circle class="tw d1" cx="58" cy="6" r="0.9"/><path class="spark" d="M204 4v8M200 8h8"/><path class="spark" d="M132 36v7M128.5 39.5h7"/><circle class="moon" cx="219" cy="15" r="8"/><circle class="moon-cut" cx="222.6" cy="12.8" r="6.9"/></svg></div><button class="share-btn" data-act="share-month" aria-label="导出 PDF"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></span>导出 PDF</button></div>'
+  +   '<div class="cal-head month-row">'
   +     '<button class="nav-m" data-act="cal-prev">上个月</button>'
   +     '<button class="ym" data-act="cal-ym">' + y + '年' + m + '月<span class="caret">⌄</span></button>'
   +     '<button class="nav-m" data-act="cal-next"' + (isCurMonth ? ' disabled' : '') + '>下个月</button>'
   +   '</div>'
-  +   '<div class="side right" style="min-width:52px"><button class="share-btn" data-act="share-month"><span class="ic">⇪</span>分享</button></div>'
   + '</div>'
   + '<div class="cal-tip"><span>' + (cp ? '「' + esc(cp.name) + '」' : '')
   +   (hasRec ? '本月已记工，点击日期查看或补记' : '本月还未记工，点击下方日历开始记录吧～') + '</span>'
   +   '<button class="set-pill" data-act="goto-projects">⚙ 设置</button></div>'
   + '<div class="cal-proj-row"><button class="cal-proj-btn" data-act="cal-proj">'
   +   '<span class="lab">查看项目</span><span class="nm">' + (cp ? esc(cp.name) : '全部项目') + '</span>'
-  +   '<span class="switch">切换 ▾</span></button></div>'
-  + '<div style="background:#fff;padding-bottom:6px"><div class="blue-card">'
+  +   '<span class="cal-proj-switch">切换 ▾</span></button></div>'
+  + '<div class="blue-wrap"><div class="blue-card">'
   +   '<div><div class="lab">本月工钱 (元) <button class="eye-btn" style="color:#fff" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div>'
   +   '<div class="amt">' + money(sum.wage) + '</div></div>'
   +   '<div class="side">上班 <b>' + fmtNum(gong) + '</b> 个工<br>加班 <b>' + fmtNum(ot) + '</b> 小时<br>工量 <b>' + sum.liang.count + '</b> 笔</div>'
@@ -87,7 +369,8 @@ function currentStats() {
     range: presetRange(ui.statsPreset, new Date()),
     kind: ui.statsKind || null, projectType: ui.statsProjType || null,
     projectId: (ui.statsProjId && projById(ui.statsProjId)) ? ui.statsProjId : null,
-    worker: ui.statsWorker || null
+    worker: state.role === 'leader' ? (ui.statsWorker || null) : null,
+    personalOnly: state.role !== 'leader'
   });
 }
 function viewStats() {
@@ -96,14 +379,15 @@ function viewStats() {
   var statsProj = ui.statsProjId ? projById(ui.statsProjId) : null;
   var projLab = statsProj ? statsProj.name
     : ui.statsProjType === 'personal' ? '个人记工' : ui.statsProjType === 'team' ? '班组记工' : '项目类型';
-  var head = '<div class="topbar"><div class="side"></div>'
-    + '<div class="title">统计 <button class="eye-btn" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div>'
-    + '<div class="side right"><button class="share-btn" data-act="share-stats"><span class="ic">⇪</span>分享</button></div></div>'
+  var head = '<div class="page-head">'
+    + '<div class="export-row"><button class="share-btn" data-act="share-stats" aria-label="导出 PDF"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></span>导出 PDF</button></div>'
+    + '<div class="stats-title-row">统计 <button class="eye-btn" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div></div>'
     + '<div class="chips">'
     +   '<button class="chip" data-act="stats-range">' + statsRangeLabel() + ' ▾</button>'
     +   '<button class="chip" data-act="stats-kind">' + kindLab + ' ▾</button>'
     +   '<button class="chip" data-act="stats-projtype">' + projLab + ' ▾</button>'
-    +   '<button class="chip" data-act="stats-worker">' + (ui.statsWorker ? esc(ui.statsWorker) : '全部工人') + ' ▾</button>'
+    +   (state.role === 'leader'
+      ? '<button class="chip" data-act="stats-worker">' + (ui.statsWorker ? esc(ui.statsWorker) : '全部工人') + ' ▾</button>' : '')
     + '</div>'
     + '<div class="tabs dark">'
     +   '<button data-act="stats-view" data-v="total" class="' + (ui.statsView === 'total' ? 'on' : '') + '">总计</button>'
@@ -134,7 +418,8 @@ function viewStats() {
   }
   return head + '<div class="wrap"><div class="card">'
     + '<div style="font-size:19px;font-weight:700;margin-bottom:14px">'
-    +   (statsProj ? esc(statsProj.name) : '全部项目') + (ui.statsWorker ? ' · ' + esc(ui.statsWorker) : '') + '</div>'
+    +   (statsProj ? esc(statsProj.name) : '全部项目')
+    +   (state.role === 'leader' && ui.statsWorker ? ' · ' + esc(ui.statsWorker) : '') + '</div>'
     + '<div class="sum-box"><div><div class="lab">' + (ui.statsPreset === 'month' ? '本月工钱' : '工钱') + ' (元)</div>'
     +   '<div class="val blue">' + money(s.wage) + '</div></div>'
     +   '<div><div class="lab">未结算 (元) <span class="gray" data-act="unsettled-info">ⓘ</span></div>'
@@ -349,7 +634,7 @@ function renderWorkerCalendar() {
     +   (multi ? '<span class="wcal-switch">切换项目 ▾</span>' : '')
     + '</button></div></div>'
     + '<div class="ov-body">'
-    + '<div style="background:#fff;padding-bottom:6px"><div class="blue-card">'
+    + '<div class="blue-wrap"><div class="blue-card">'
     +   '<div><div class="lab">本月工钱 (元) <button class="eye-btn" style="color:#fff" data-act="toggle-eye">'
     +     (state.hideMoney ? '🙈' : '👁') + '</button></div>'
     +   '<div class="amt">' + money(sum.wage) + '</div></div>'
@@ -361,7 +646,7 @@ function renderWorkerCalendar() {
     + '<div class="gray" style="text-align:center;font-size:13px;padding:4px 16px 26px">'
     + '点击日期查看或补记' + esc(wc.name) + '的工；生成 PDF 请回班组管理用「批量生成 PDF」勾选该工人</div>'
     + '</div>';
-  $('#overlay').classList.add('show');
+  $('#overlay').classList.add('show'); animateOverlayIfPending();
   ui.overlay = 'worker-cal';
 }
 /* 工人日历点日期：当天该工人该项目记录，可新增/编辑/删除 */
@@ -427,7 +712,7 @@ function openWorkerTable(name, kind, isRestore) {
     + '<div class="tbl"><div class="tbl-head"><span>日期</span><span>类型</span><span>明细</span><span class="amt-h">金额</span></div>'
     + (rows || '<div class="empty">' + (kind ? '该类型暂无记录' : '暂无记录，点右上记工添加') + '</div>')
     + '</div><div style="height:16px"></div></div>';
-  $('#overlay').classList.add('show');
+  $('#overlay').classList.add('show'); animateOverlayIfPending();
   ui.overlay = 'worker-table';
 }
 /* 添加/编辑工人 sheet：姓名必填，工种备注与所属项目选填 */
@@ -457,332 +742,3 @@ function openWorkerSheet(editName) {
 }
 function saveWorkerSheet() {
   var name = ($('#worker-name').value || '').trim();
-  var note = ($('#worker-note').value || '').trim();
-  var pid = $('#worker-project').value;
-  if (!name) { toast('请填写工人姓名'); return; }
-  var dup = rosterNames().indexOf(name) >= 0 && name !== workerEditName;
-  if (dup) { toast('已有这个工人'); return; }
-  if (workerEditName && workerEditName !== name) {
-    /* 改名同步名册、各项目名单与历史记录，避免一人拆成两个 */
-    state.teamWorkers.forEach(function (w) { if (w.name === workerEditName) w.name = name; });
-    state.projects.forEach(function (p) {
-      p.workers = (p.workers || []).map(function (w) { return w === workerEditName ? name : w; });
-    });
-    state.records.forEach(function (r) { if (r.worker === workerEditName) r.worker = name; });
-    if (ui.statsWorker === workerEditName) ui.statsWorker = name;
-  }
-  ensureWorker(name, pid ? projById(pid) : null);
-  state.teamWorkers.forEach(function (w) { if (w.name === name) w.note = note; });
-  var wasEdit = !!workerEditName, oldName = workerEditName;
-  workerEditName = null;
-  save(); closeSheet();
-  if (wasEdit && ui.overlay === 'worker-table') openWorkerTable(name, '', true);
-  render();
-  toast(wasEdit ? '工人已保存' : '已添加工人「' + name + '」');
-  return oldName;
-}
-function deleteWorker(name) {
-  confirmSheet('删除工人', '确定删除「' + name + '」？只从工人名单删除，他/她的历史记工、借支记录都保留，统计里仍可按姓名查。',
-    '删除', function () {
-      state.teamWorkers = state.teamWorkers.filter(function (w) { return w.name !== name; });
-      state.projects.forEach(function (p) {
-        p.workers = (p.workers || []).filter(function (w) { return w !== name; });
-      });
-      save(); closeSheet();
-      if (ui.overlay === 'worker-table') popOverlay(); else render();
-      toast('已删除工人（历史记录保留）');
-    }, true);
-}
-/* 单人记工默认项目：工人所属第一个项目 > 上次批量项目 > 默认项目 */
-function workerDefaultProjectId(name) {
-  var mine = workerProjects(name);
-  if (mine.length) return mine[0].id;
-  if (state.lastBatchProjectId && projById(state.lastBatchProjectId)) return state.lastBatchProjectId;
-  return defaultFormProjectId();
-}
-
-/* ---------- 批量记工 ---------- */
-var batch = null;
-function openBatchSheet() {
-  var names = rosterNames();
-  if (!names.length) { toast('先添加工人'); return; }
-  if (!state.projects.length) { toast('先新建一个项目'); return; }
-  var teamFirst = state.projects.filter(function (p) { return p.type === 'team'; })[0];
-  batch = {
-    date: todayStr(),
-    projectId: (state.lastBatchProjectId && projById(state.lastBatchProjectId))
-      ? state.lastBatchProjectId : (teamFirst ? teamFirst.id : defaultFormProjectId()),
-    kind: 'dian', selected: [], q: '', /* 默认不勾选，用户自己勾（全选按钮保留） */
-    workChoice: 'one', workVal: '', halfType: '上午', restType: '正常休息',
-    otChoice: 'none', otHoursVal: ''
-  };
-  renderBatchSheet();
-}
-function collectBatch() {
-  if (!batch) return;
-  var g = function (id) { var el = document.getElementById(id); return el ? el.value : null; };
-  var d = g('batch-date'); if (d) batch.date = d;
-  var pid = g('batch-project'); if (pid) batch.projectId = pid;
-  var q = g('batch-search'); if (q !== null) batch.q = q;
-  var v = g('batch-val'); if (v !== null) batch.workVal = v;
-  var ov = g('batch-otval'); if (ov !== null) batch.otHoursVal = ov;
-  var h = g('batch-half'); if (h) batch.halfType = h;
-  var r = g('batch-rest'); if (r) batch.restType = r;
-}
-function batchCalc() {
-  var p = projById(batch.projectId) || state.projects[0];
-  return workCalc(p[batch.kind], {
-    choice: batch.workChoice,
-    gong: batch.workChoice === 'gong' ? batch.workVal : '',
-    hours: batch.workChoice === 'hours' ? batch.workVal : '',
-    half: batch.halfType, otChoice: batch.otChoice, otHours: batch.otHoursVal
-  });
-}
-function batchWorkerListHtml() {
-  var list = filteredWorkerNames(batch.q);
-  if (!list.length) return '<div class="empty" style="padding:20px">没找到这个工人</div>';
-  return list.map(function (name) {
-    var on = batch.selected.indexOf(name) >= 0;
-    return '<button class="batch-check' + (on ? ' on' : '') + '" data-act="batch-toggle-worker" data-name="' + esc(name) + '">'
-      + '<span class="box">' + (on ? '✓' : '') + '</span><span style="flex:1">' + esc(name) + '</span>'
-      + todayBadge((batch.todayOf || {})[name]) + '</button>';
-  }).join('');
-}
-function renderBatchSheet() {
-  var names = rosterNames();
-  var now = new Date();
-  var ov = teamOverview(state.records, names, monthRange(now.getFullYear(), now.getMonth() + 1), todayStr());
-  var todayOf = {};
-  ov.workers.forEach(function (w) { todayOf[w.name] = w.today; });
-  batch.todayOf = todayOf;
-  var calc = batchCalc(), rest = batch.workChoice === 'rest';
-  function bopt(act, v, label, on, disabled) {
-    return '<button class="opt-btn' + (on ? ' on' : '') + '" data-act="' + act + '" data-v="' + v + '"'
-      + (disabled ? ' disabled' : '') + '>' + label + '</button>';
-  }
-  var workExtra = '';
-  if (batch.workChoice === 'gong' || batch.workChoice === 'hours') {
-    workExtra = '<div class="sheet-lab">' + (batch.workChoice === 'gong' ? '每人个工数' : '每人上班小时') + '</div>'
-      + '<input id="batch-val" class="sheet-input" type="number" inputmode="decimal" placeholder="'
-      + (batch.workChoice === 'gong' ? '如 1.5' : '如 8') + '" value="' + esc(batch.workVal) + '">';
-  } else if (batch.workChoice === 'half') {
-    workExtra = '<div class="sheet-lab">上下午</div><select id="batch-half" class="sheet-input">'
-      + ['全天', '上午', '下午'].map(function (x) {
-          return '<option' + (batch.halfType === x ? ' selected' : '') + '>' + x + '</option>';
-        }).join('') + '</select>';
-  } else if (rest) {
-    workExtra = '<div class="sheet-lab">休息类型</div><select id="batch-rest" class="sheet-input">'
-      + REST_TYPES.map(function (x) {
-          return '<option' + (batch.restType === x ? ' selected' : '') + '>' + x + '</option>';
-        }).join('') + '</select>';
-  }
-  openSheet(sheetHead('批量记工')
-    + '<div class="sh-body">'
-    + '<div class="sheet-lab">日期</div>'
-    + '<input id="batch-date" class="sheet-input" type="date" value="' + esc(batch.date) + '">'
-    + '<div class="sheet-lab">项目</div>'
-    + '<select id="batch-project" class="sheet-input">'
-    +   sortedProjects(state.projects).map(function (p) {
-          return '<option value="' + p.id + '"' + (p.id === batch.projectId ? ' selected' : '') + '>'
-            + esc(p.name) + (p.type === 'team' ? '（班组）' : '') + '</option>';
-        }).join('')
-    + '</select>'
-    + '<div class="sheet-lab">类型</div><div class="opt-grid" style="grid-template-columns:repeat(2,1fr)">'
-    +   bopt('batch-kind', 'dian', '点工', batch.kind === 'dian')
-    +   bopt('batch-kind', 'bao', '包工', batch.kind === 'bao')
-    + '</div>'
-    + '<div class="sheet-lab" style="display:flex;justify-content:space-between;align-items:center">'
-    +   '<span id="batch-sel-count">选择工人（已选 ' + batch.selected.length + '/' + names.length + '）</span>'
-    +   '<span><button class="link-btn" data-act="batch-all" style="font-size:14.5px">全选</button>'
-    +   '<button class="link-btn" data-act="batch-invert" style="font-size:14.5px">反选</button></span></div>'
-    + searchBoxHtml('batch-search', batch.q)
-    + '<div id="batch-worker-list">' + batchWorkerListHtml() + '</div>'
-    + '<div class="sheet-lab">上班</div><div class="opt-grid">'
-    +   bopt('batch-work', 'one', '1个工', batch.workChoice === 'one')
-    +   bopt('batch-work', 'gong', '选工天', batch.workChoice === 'gong')
-    +   bopt('batch-work', 'hours', '选小时', batch.workChoice === 'hours')
-    +   bopt('batch-work', 'rest', '休息', rest)
-    +   bopt('batch-work', 'half', '上下午', batch.workChoice === 'half')
-    + '</div>' + workExtra
-    + '<div class="sheet-lab">加班</div><div class="opt-grid">'
-    +   bopt('batch-ot', 'none', '无加班', rest || batch.otChoice === 'none', rest)
-    +   bopt('batch-ot', 'hours', '选小时', !rest && batch.otChoice === 'hours', rest)
-    + '</div>'
-    + (!rest && batch.otChoice === 'hours'
-        ? '<div class="sheet-lab">每人加班小时</div>'
-          + '<input id="batch-otval" class="sheet-input" type="number" inputmode="decimal" placeholder="如 3" value="'
-          + esc(batch.otHoursVal) + '">' : '')
-    + '<div class="calc-line" style="margin-top:16px;border-radius:10px">'
-    +   (rest ? '给所选 ' + batch.selected.length + ' 人记休息（' + esc(batch.restType) + '），工钱 ¥0'
-        : '每人 ' + fmtNum(calc.gong) + ' 个工' + (calc.otHours ? ' · 加班 ' + fmtNum(calc.otHours) + ' 小时' : '')
-          + '，每人 <b>¥' + fmtMoney(calc.amount) + '</b>，共 ' + batch.selected.length
-          + ' 人合计 <b>¥' + fmtMoney(round2(calc.amount * batch.selected.length)) + '</b>')
-    + '</div>'
-    + '</div>'
-    + '<div class="sh-foot"><button class="btn-primary" data-act="batch-save"'
-    + (batch.selected.length ? '' : ' disabled') + '>'
-    + (batch.selected.length ? '保存（' + batch.selected.length + ' 人）' : '先选工人') + '</button></div>');
-}
-function batchConflicts() {
-  return batch.selected.filter(function (name) {
-    return state.records.some(function (r) {
-      return r.date === batch.date && r.projectId === batch.projectId && (r.worker || '') === name
-        && (r.kind === 'dian' || r.kind === 'bao' || r.kind === 'rest');
-    });
-  });
-}
-function saveBatch(mode) { /* mode: 'skip' | 'overwrite' */
-  collectBatch();
-  var p = projById(batch.projectId);
-  if (!p) { toast('请选择项目'); return; }
-  if (!batch.date) { toast('请选择日期'); return; }
-  if (!batch.selected.length) { toast('至少选一个工人'); return; }
-  var calc = batchCalc();
-  if (batch.workChoice !== 'rest' && !(calc.gong > 0) && !(calc.otHours > 0)) {
-    toast(batch.workChoice === 'gong' ? '请填写每人个工数' : '请填写每人上班小时'); return;
-  }
-  if (batch.otChoice === 'hours' && batch.workChoice !== 'rest' && !(num(batch.otHoursVal) > 0)) {
-    toast('请填写每人加班小时'); return;
-  }
-  var conflicts = batchConflicts();
-  if (conflicts.length && !mode) {
-    openSheet(sheetHead('已有记录')
-      + '<div class="sh-body"><div style="font-size:15.5px;line-height:1.7;color:#444;padding:6px 2px">'
-      + esc(conflicts.join('、')) + ' 在 ' + batch.date + ' 已有记工记录（共 ' + conflicts.length
-      + ' 人）。跳过他们只记其他人，还是覆盖他们当天的旧记录？</div></div>'
-      + '<div class="sh-foot" style="display:flex;flex-direction:column;gap:10px">'
-      + '<button class="btn-primary" data-act="batch-confirm-skip">跳过已记的 ' + conflicts.length + ' 人</button>'
-      + '<button class="btn-outline" data-act="batch-confirm-overwrite">覆盖已记记录</button>'
-      + '<button class="btn-plain" data-act="batch-back">返回修改</button></div>');
-    return;
-  }
-  var skipped = 0, done = 0;
-  batch.selected.forEach(function (name) {
-    var has = conflicts.indexOf(name) >= 0;
-    if (has && mode === 'skip') { skipped++; return; }
-    if (has && mode === 'overwrite') {
-      state.records = state.records.filter(function (r) {
-        return !(r.date === batch.date && r.projectId === p.id && (r.worker || '') === name
-          && (r.kind === 'dian' || r.kind === 'bao' || r.kind === 'rest'));
-      });
-    }
-    ensureWorker(name, p);
-    var r = {
-      id: 'r' + Date.now() + Math.floor(Math.random() * 1000000) + done,
-      projectId: p.id, date: batch.date, worker: name, note: '', photo: '',
-      amount: calc.amount, createdAt: Date.now() + done
-    };
-    if (calc.rest) {
-      r.kind = 'rest'; r.fromKind = batch.kind; r.restType = batch.restType || '正常休息';
-      r.workGong = 0; r.workHours = 0; r.otHours = 0; r.amount = 0;
-    } else {
-      r.kind = batch.kind; r.workGong = calc.gong; r.workChoice = batch.workChoice;
-      r.halfType = batch.workChoice === 'half' ? batch.halfType : '';
-      r.workHours = batch.workChoice === 'hours' ? num(batch.workVal)
-        : round2(calc.gong * p[batch.kind].hours);
-      r.otChoice = batch.otChoice; r.otGong = calc.otGong;
-      r.otHours = calc.otHours; r.stdPrice = p[batch.kind].price;
-    }
-    state.records.push(r);
-    done++;
-  });
-  state.lastBatchProjectId = p.id;
-  state.lastProjectId = p.id;
-  save(); vibrate();
-  closeSheet(); render();
-  toast('已记 ' + done + ' 人' + (skipped ? '，跳过已记 ' + skipped + ' 人' : ''));
-}
-
-/* ---------- 批量生成多人员工 PDF（v1.0.18，班组长模式） ---------- */
-var batchPdf = null, batchPdfGenerating = false;
-function openBatchPdfSheet() {
-  var names = rosterNames();
-  if (!names.length) { toast('先添加工人'); return; }
-  if (!state.projects.length) { toast('先新建一个项目'); return; }
-  var now = new Date();
-  var teamFirst = state.projects.filter(function (p) { return p.type === 'team'; })[0];
-  batchPdf = {
-    projectId: (state.lastBatchProjectId && projById(state.lastBatchProjectId))
-      ? state.lastBatchProjectId : (teamFirst ? teamFirst.id : defaultFormProjectId()),
-    y: now.getFullYear(), m: now.getMonth() + 1,
-    selected: [], q: '', /* 默认不勾选，用户自己勾（全选按钮保留） */
-    showWage: state.hideMoney ? false
-      : (typeof state.lastPdfShowWage === 'boolean' ? state.lastPdfShowWage : true)
-  };
-  renderBatchPdfSheet();
-}
-function collectBatchPdf() {
-  if (!batchPdf) return;
-  var pid = document.getElementById('bpdf-project');
-  if (pid && pid.value) batchPdf.projectId = pid.value;
-  var q = document.getElementById('bpdf-search');
-  if (q) batchPdf.q = q.value;
-  var ym = document.getElementById('bpdf-month');
-  if (ym && ym.value) {
-    var p = ym.value.split('-');
-    batchPdf.y = Number(p[0]); batchPdf.m = Number(p[1]);
-  }
-}
-function batchPdfWorkerListHtml() {
-  var list = filteredWorkerNames(batchPdf.q);
-  if (!list.length) return '<div class="empty" style="padding:20px">没找到这个工人</div>';
-  var range = monthRange(batchPdf.y, batchPdf.m);
-  return list.map(function (name) {
-    var on = batchPdf.selected.indexOf(name) >= 0;
-    var sum = summarize(state.records, state.projects,
-      { range: range, projectId: batchPdf.projectId, worker: name });
-    var gong = round2(sum.dian.gong + sum.bao.gong), ot = round2(sum.dian.ot + sum.bao.ot);
-    return '<button class="batch-check' + (on ? ' on' : '') + '" data-act="bpdf-toggle-worker" data-name="' + esc(name) + '">'
-      + '<span class="box">' + (on ? '✓' : '') + '</span>'
-      + '<span style="flex:1">' + esc(name)
-      + '<span style="display:block;font-size:13px;color:#999;margin-top:2px">本月 '
-      + fmtNum(gong) + ' 个工 · 加班 ' + fmtNum(ot) + ' 小时 · ¥' + money(sum.wage) + '</span></span>'
-      + '</button>';
-  }).join('');
-}
-function renderBatchPdfSheet() {
-  var names = rosterNames(), now = new Date();
-  var range = monthRange(batchPdf.y, batchPdf.m);
-  var monthOpts = '';
-  for (var i = 0; i < 24; i++) {
-    var d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    var val = d.getFullYear() + '-' + (d.getMonth() + 1);
-    monthOpts += '<option value="' + val + '"'
-      + (d.getFullYear() === batchPdf.y && d.getMonth() + 1 === batchPdf.m ? ' selected' : '')
-      + '>' + d.getFullYear() + '年' + (d.getMonth() + 1) + '月</option>';
-  }
-  function wopt(v, label, sub, on) {
-    return '<button class="opt-btn' + (on ? ' on' : '') + '" data-act="bpdf-wage" data-v="' + v
-      + '" style="min-height:56px">' + label
-      + '<span style="display:block;font-size:12.5px;font-weight:400;opacity:.75;margin-top:3px">'
-      + sub + '</span></button>';
-  }
-  openSheet(sheetHead('批量生成 PDF')
-    + '<div class="sh-body">'
-    + '<div class="sheet-lab">项目</div>'
-    + '<select id="bpdf-project" class="sheet-input">'
-    +   sortedProjects(state.projects).map(function (p) {
-          return '<option value="' + p.id + '"' + (p.id === batchPdf.projectId ? ' selected' : '') + '>'
-            + esc(p.name) + (p.type === 'team' ? '（班组）' : '') + '</option>';
-        }).join('')
-    + '</select>'
-    + '<div class="sheet-lab">月份</div>'
-    + '<select id="bpdf-month" class="sheet-input">' + monthOpts + '</select>'
-    + '<div class="sheet-lab" style="display:flex;justify-content:space-between;align-items:center">'
-    +   '<span id="bpdf-sel-count">选择工人（已选 ' + batchPdf.selected.length + '/' + names.length + '）</span>'
-    +   '<span><button class="link-btn" data-act="bpdf-all" style="font-size:14.5px">全选</button>'
-    +   '<button class="link-btn" data-act="bpdf-invert" style="font-size:14.5px">反选</button></span></div>'
-    + searchBoxHtml('bpdf-search', batchPdf.q)
-    + '<div id="bpdf-worker-list">' + batchPdfWorkerListHtml() + '</div>'
-    + '<div class="sheet-lab">工资显示</div><div class="opt-grid" style="grid-template-columns:repeat(2,1fr)">'
-    +   wopt('show', '显示工资', '含当日工资与合计', batchPdf.showWage)
-    +   wopt('hide', '隐藏工资', '不含任何金额', !batchPdf.showWage)
-    + '</div>'
-    + '<div class="gray" style="font-size:13.5px;margin:14px 2px 2px">每位工人一份独立 PDF，保存到下载文件夹并弹出分享；当月没记工的也会生成</div>'
-    + '</div>'
-    + '<div class="sh-foot"><button class="btn-primary" data-act="bpdf-generate"'
-    + (batchPdf.selected.length ? '' : ' disabled') + '>'
-    + (batchPdf.selected.length ? '生成 ' + batchPdf.selected.length + ' 份 PDF' : '先选工人')
-    + '</button></div>');
-}
-function generateBatchPdfs() {

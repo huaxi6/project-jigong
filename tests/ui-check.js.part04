@@ -1,0 +1,428 @@
+    const foot = document.querySelector('#sheet .sh-foot');
+    const btn = foot ? foot.querySelector('button').getBoundingClientRect() : null;
+    return { sheetBottom: sh.bottom, btnBottom: btn ? btn.bottom : 0, ih: window.innerHeight };
+  });
+  ok(Math.abs(sheetSafe.sheetBottom - sheetSafe.ih) <= 1 && sheetSafe.btnBottom <= sheetSafe.ih - 34 + 1,
+    '430宽批量PDF sheet底部避开Home条 btnBottom=' + sheetSafe.btnBottom.toFixed(0));
+  await shot('49-iphone15promax-batch-pdf');
+  await page.click('#sheet [data-act="close-sheet"]');
+  await page.waitForTimeout(250);
+  await page.click('[data-act="tab"][data-tab="calendar"]');
+  await page.waitForTimeout(350);
+  await shot('50-iphone15promax-calendar');
+  await page.click('[data-act="tab"][data-tab="stats"]');
+  await page.waitForTimeout(350);
+  ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+    '430宽统计页无横向溢出');
+  await page.click('[data-act="tab"][data-tab="projects"]');
+  await page.waitForTimeout(350);
+  await page.click('[data-act="team-worker-record"]');
+  await page.waitForTimeout(400);
+  const wcal = await page.evaluate(() => ({
+    padTop: parseFloat(getComputedStyle(document.querySelector('#overlay .ov-head')).paddingTop),
+    sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
+  ok(wcal.padTop >= 67 && wcal.sw <= wcal.iw + 1, '430宽工人日历避让灵动岛且无溢出 padTop=' + wcal.padTop);
+  await page.click('[data-act="close-overlay"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="tab"][data-tab="mine"]');
+  await page.waitForTimeout(350);
+  const mineSafe = await page.evaluate(() =>
+    parseFloat(getComputedStyle(document.querySelector('.mine-head')).paddingTop));
+  ok(mineSafe >= 81, '430宽我的页避让灵动岛 padTop=' + mineSafe);
+  await shot('51-iphone15promax-mine');
+  await page.evaluate(() => {
+    document.documentElement.style.removeProperty('--safe-top');
+    document.documentElement.style.removeProperty('--safe-bottom');
+  });
+  await page.setViewportSize({ width: 412, height: 915 });
+  await page.waitForTimeout(300);
+  await page.click('[data-act="tab"][data-tab="projects"]');
+  await page.waitForTimeout(350);
+
+  /* 统计按工人筛选 */
+  await page.click('[data-act="tab"][data-tab="stats"]');
+  await page.waitForTimeout(350);
+  await page.click('[data-act="stats-worker"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="stats-worker-set"][data-v="张师傅"]');
+  await page.waitForTimeout(350);
+  const statsWorkerTxt = await text("#page");
+  ok(statsWorkerTxt.includes('张师傅') && statsWorkerTxt.includes('2260'), '统计可按工人筛选');
+  await page.click('[data-act="stats-worker"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="stats-worker-set"][data-v=""]');
+  await page.waitForTimeout(300);
+  /* 切回工人模式页面恢复 */
+  await page.click('[data-act="tab"][data-tab="projects"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="toggle-role"]');
+  await page.waitForTimeout(350);
+  teamTxt = await text('#page');
+  ok(teamTxt.includes('项目管理') && teamTxt.includes('我创建的') && !teamTxt.includes('我的工人'),
+    '切回工人模式项目页恢复原样');
+  ok(await page.locator('[data-act="batch-pdf-open"]').count() === 0
+    && await page.locator('[data-act="batch-open"]').count() === 0,
+    '工人模式不显示批量记工/批量生成PDF入口');
+  await page.click('[data-act="toggle-role"]');
+  await page.waitForTimeout(350);
+  ok((await text('#page')).includes('我的工人'), '切回班组长总览恢复');
+  /* 旧数据兼容：无 teamWorkers 字段，项目名单迁移进名册 */
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('jigong_v1'));
+    delete s.teamWorkers;
+    s.projects = [{ id: 'old1', name: '老项目', type: 'team', createdAt: 1, workers: ['老工人'],
+      dian: { hours: 8, price: 500, otHours: 6, otMode: 'gong', otHourPrice: 83.33 },
+      bao: { hours: 8, price: 260, otHours: 6, otMode: 'gong', otHourPrice: 43.33 } }];
+    s.records = [];
+    localStorage.setItem('jigong_v1', JSON.stringify(s));
+    localStorage.setItem('jigong_v1_bak', JSON.stringify(s));
+  });
+  await page.reload();
+  await page.waitForTimeout(500);
+  await page.click('[data-act="tab"][data-tab="projects"]');
+  await page.waitForTimeout(350);
+  ok((await text('#page')).includes('老工人'), '旧数据项目工人名单迁移进总览不丢');
+
+  /* ===== GitHub 更新弹窗（假 fetch） ===== */
+  await page.evaluate(() => {
+    window.__realFetch = window.fetch;
+    window.fetch = (url) => Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({
+        tag_name: 'v9.9.9', body: '【新增】测试新版日志\n【修复】修个问题',
+        html_url: 'https://github.com/huaxi6/project-jigong/releases/tag/v9.9.9',
+        assets: [{ name: 'project-jigong-v9.9.9.apk', browser_download_url: 'https://example.com/a.apk' }]
+      })
+    });
+    localStorage.removeItem('jigong_update_snooze');
+  });
+  await page.click('[data-act="tab"][data-tab="mine"]');
+  await page.waitForTimeout(350);
+  ok(await page.locator('#update-src').count() === 0, '我的页已去掉手动更新源输入框');
+  await page.click('[data-act="check-update"]');
+  await page.waitForTimeout(600);
+  const updTxt = await text('#sheet');
+  ok(updTxt.includes('发现新版本 v9.9.9') && updTxt.includes('测试新版日志')
+    && updTxt.includes('立即更新') && updTxt.includes('稍后再说'), '有新版弹窗显示版本+日志+立即更新/稍后');
+  await shot('52-update-dialog');
+  await page.click('[data-act="update-later"]');
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(() => JSON.parse(localStorage.getItem('jigong_update_snooze')).version) === '9.9.9',
+    '点稍后记录当天不再弹');
+  /* 无新版不弹窗（手动检查提示已是最新） */
+  await page.evaluate(() => {
+    window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({
+      tag_name: 'v0.0.1', body: '', html_url: '', assets: [] }) });
+  });
+  await page.click('[data-act="check-update"]');
+  await page.waitForTimeout(600);
+  ok(!(await page.evaluate(() => document.getElementById('sheet').classList.contains('show'))),
+    '无新版不弹窗');
+  await page.evaluate(() => { window.fetch = window.__realFetch; });
+
+  /* ===== 安卓更新下载抽屉（方案二，假桥进度全流程） ===== */
+  await page.evaluate(() => {
+    window.__dl = { url: '', cancelled: false, installed: false };
+    window.AndroidBridge = {
+      getVersion: () => '1.0.35', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      downloadUpdate: (u) => { window.__dl.url = u; },
+      cancelUpdateDownload: () => { window.__dl.cancelled = true; },
+      installDownloadedUpdate: () => { window.__dl.installed = true; },
+      autoBackup: () => {}
+    };
+    window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({
+      tag_name: 'v9.9.9', body: '【优化】下载抽屉', html_url: '',
+      assets: [{ name: 'project-jigong-v1.0.26.apk', browser_download_url: 'https://example.com/a.apk', size: 153213 }] }) });
+  });
+  await page.click('[data-act="check-update"]');
+  await page.waitForTimeout(500);
+  await page.click('[data-act="update-now"]');
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(() => window.__dl.url) === 'https://example.com/a.apk', '点立即更新调用原生下载');
+  await page.evaluate(() => window.__updateProgress('downloading', 96500, 153213, 131072, ''));
+  await page.waitForTimeout(300);
+  const dlTxt = await text('#sheet');
+  ok(dlTxt.includes('更新到 v9.9.9') && dlTxt.includes('63') && dlTxt.includes('正在下载')
+    && dlTxt.includes('下载中') && dlTxt.includes('校验中') && dlTxt.includes('准备安装')
+    && dlTxt.includes('取消') && dlTxt.includes('后台下载'), '下载抽屉方案二结构: ' + dlTxt.replace(/\s+/g, ' ').slice(0, 120));
+  await shot('57-update-download');
+  await page.click('[data-act="update-bg"]');
+  await page.waitForTimeout(250);
+  ok(await page.evaluate(() => document.getElementById('upd-badge').classList.contains('show')), '后台下载收起抽屉显示角标');
+  await page.evaluate(() => window.__updateProgress('verifying', 153213, 153213, 0, ''));
+  await page.waitForTimeout(200);
+  await page.evaluate(() => window.__updateProgress('ready', 153213, 153213, 0, ''));
+  await page.waitForTimeout(350);
+  ok((await text('#sheet')).includes('立即安装'), '后台下载完成弹窗提醒安装');
+  await page.click('[data-act="update-install"]');
+  await page.waitForTimeout(200);
+  ok(await page.evaluate(() => window.__dl.installed), '点立即安装调用原生安装');
+  await page.evaluate(() => { document.getElementById('sheet').classList.remove('show');
+    document.getElementById('sheet-mask').classList.remove('show'); });
+  /* 取消流程 */
+  await page.click('[data-act="check-update"]');
+  await page.waitForTimeout(500);
+  await page.click('[data-act="update-now"]');
+  await page.waitForTimeout(250);
+  await page.click('[data-act="update-cancel"]');
+  await page.waitForTimeout(250);
+  ok(await page.evaluate(() => window.__dl.cancelled), '点取消真取消原生下载');
+  ok(!(await page.evaluate(() => document.getElementById('sheet').classList.contains('show'))), '取消后抽屉关闭');
+
+  /* ===== 历史更新日志抽屉（方案二） ===== */
+  await page.click('[data-act="show-changelog"]');
+  await page.waitForTimeout(350);
+  const clTxt = await text('#sheet');
+  ok(clTxt.includes('更新日志') && clTxt.includes('v1.0.36') && clTxt.includes('当前版本')
+    && clTxt.includes('优化') && clTxt.includes('v1.0.0') && clTxt.includes('知道了'),
+    '历史日志抽屉版本分组+当前标记+标签: ' + clTxt.replace(/\s+/g,' ').slice(0,160));
+  await shot('58-changelog-sheet');
+  await page.click('.cl-close');
+  await page.waitForTimeout(250);
+
+  /* ===== v1.0.28 iOS 备份位置只剩默认项（主页面切 iOS 桥复核） ===== */
+  await page.evaluate(() => {
+    window.AndroidBridge = {
+      isIOS: true, getVersion: () => '1.0.35', getUpdateSource: () => '', setUpdateUiOpen: () => {},
+      autoBackup: (name, text) => setTimeout(
+        () => window.__autoBackupResult(true, '本机 Documents', true, '旧失效原因'), 20)
+    };
+    window.__autoBackupResult(true, '记工备份 / 记工自动备份.json', true, '旧失效原因');
+  });
+  await page.waitForTimeout(350);
+  const iosFinalPage = await text('#page');
+  ok(iosFinalPage.includes('备份设置') && !iosFinalPage.includes('自定义位置失效'),
+    'iOS我的页入口无失效提示');
+  await openBackupSettings();
+  const iosFinalBk = await text('#overlay');
+  ok(iosFinalBk.includes('备份位置') && !iosFinalBk.includes('自定义位置失效')
+    && iosFinalBk.includes('本机 Documents'),
+    'iOS旧失效结果被忽略只显示默认位置');
+  await page.click('[data-act="backup-dir-open"]');
+  await page.waitForTimeout(300);
+  const iosFinalSheet = await text('#sheet');
+  ok(iosFinalSheet.includes('使用默认本机 Documents')
+    && !iosFinalSheet.includes('选择保存位置') && !iosFinalSheet.includes('选择备份文件夹'),
+    'iOS弹窗只剩默认项（复核）');
+  await shot('56-ios-mine-default-backup');
+
+
+  /* ===== v1.0.30 深色模式 + 页面切换滑动 ===== */
+  await page.click('[data-act="close-sheet"]');
+  await page.waitForTimeout(300);
+  await closeBackupSettings();
+  /* 切页方向：我的(3) -> 日历(0) 应左滑入(dir=-1)，日历->统计 dir=1 */
+  await page.click('[data-act="tab"][data-tab="calendar"]');
+  await page.waitForTimeout(120);
+  const animBack = await page.evaluate(() => window.__lastPageAnim);
+  ok(animBack && animBack.type === 'tab' && animBack.dir === -1, '切回日历左滑入 dir=-1: ' + JSON.stringify(animBack));
+  const midTransform = await page.evaluate(() => getComputedStyle(document.getElementById('page')).transform);
+  ok(midTransform !== 'none', '切页动画中 page 有位移: ' + midTransform);
+  await page.waitForTimeout(400);
+  const endTransform = await page.evaluate(() => getComputedStyle(document.getElementById('page')).transform);
+  ok(endTransform === 'none' || endTransform === 'matrix(1, 0, 0, 1, 0, 0)', '切页动画结束无残影位移: ' + endTransform);
+  await page.click('[data-act="tab"][data-tab="stats"]');
+  await page.waitForTimeout(80);
+  const animFwd = await page.evaluate(() => window.__lastPageAnim);
+  ok(animFwd && animFwd.type === 'tab' && animFwd.dir === 1, '切到统计右滑入 dir=1');
+  await page.waitForTimeout(400);
+  /* 二级页进入右滑入、返回左滑出 */
+  await page.click('[data-act="tab"][data-tab="calendar"]');
+  await page.waitForTimeout(400);
+  await page.click('.cal-day.today');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="day-record"]');
+  await page.waitForTimeout(80);
+  const animOv = await page.evaluate(() => window.__lastPageAnim);
+  ok(animOv && animOv.type === 'overlay' && animOv.dir === 1, '二级页右滑入 dir=1: ' + JSON.stringify(animOv));
+  await page.waitForTimeout(450);
+  await page.evaluate(() => window.handleBack());
+  await page.waitForTimeout(80);
+  const animExit = await page.evaluate(() => window.__lastPageAnim);
+  ok(animExit && animExit.type === 'overlay-exit' && animExit.dir === -1, '二级页返回左滑出');
+  await page.waitForTimeout(500);
+  const ovClean = await page.evaluate(() => {
+    const ov = document.getElementById('overlay');
+    return !ov.classList.contains('show') && ov.innerHTML === '' && ov.style.display === '';
+  });
+  ok(ovClean, '二级页滑出后彻底清除无残影');
+  /* 深色：我的页外观设置切深色 */
+  await page.click('[data-act="tab"][data-tab="mine"]');
+  await page.waitForTimeout(400);
+  const mineDark0 = await text('#page');
+  ok(mineDark0.includes('外观设置'), '我的页有外观设置入口');
+  await page.click('[data-act="appearance-open"]');
+  await page.waitForTimeout(300);
+  const apSheet = await text('#sheet');
+  ok(apSheet.includes('浅色') && apSheet.includes('深色') && apSheet.includes('跟随系统'), '外观三档齐全');
+  await page.click('[data-act="appearance-set"][data-v="dark"]');
+  await page.waitForTimeout(350);
+  const darkState = await page.evaluate(() => ({
+    ap: document.documentElement.dataset.appearance,
+    mode: document.documentElement.dataset.appearanceMode,
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+    saved: JSON.parse(localStorage.getItem('jigong_v1')).appearance
+  }));
+  ok(darkState.ap === 'dark' && darkState.mode === 'dark' && darkState.saved === 'dark',
+    '深色生效并持久化: ' + JSON.stringify(darkState));
+  ok(darkState.bodyBg === 'rgb(18, 20, 23)', '深色背景深灰黑: ' + darkState.bodyBg);
+  await shot('59-dark-appearance-sheet');
+  await page.click('[data-act="close-sheet"]');
+  await page.waitForTimeout(300);
+  await shot('60-dark-mine');
+  await openBackupSettings();
+  const darkBkWhite = await page.evaluate(() => [...document.querySelectorAll('#overlay .card')]
+    .filter(el => getComputedStyle(el).backgroundColor === 'rgb(255, 255, 255)').length);
+  ok(darkBkWhite === 0 && (await text('#overlay')).includes('从自动备份恢复'), '深色备份设置页无白底残留');
+  await shot('69-backup-settings-dark');
+  await closeBackupSettings();
+  await page.click('[data-act="tab"][data-tab="calendar"]');
+  await page.waitForTimeout(450);
+  const swDark = await page.evaluate(() => {
+    const el = document.querySelector('.cal-proj-switch');
+    return el ? getComputedStyle(el).backgroundColor : '';
+  });
+  ok(swDark && swDark !== 'rgb(58, 64, 72)', '深色切换胶囊无灰底: ' + swDark);
+  await shot('70-switch-capsule-dark');
+  await page.click('[data-act="tab"][data-tab="mine"]');
+  await page.waitForTimeout(450);
+  /* 深色各页无白底残留：抽查卡片/顶栏背景 */
+  for (const [tab, shotName] of [['calendar','61-dark-calendar'],['stats','62-dark-stats'],['projects','63-dark-projects']]) {
+    await page.click('[data-act="tab"][data-tab="' + tab + '"]');
+    await page.waitForTimeout(450);
+    const whites = await page.evaluate(() => [...document.querySelectorAll('#page .card, #page .topbar, #page .cal-grid, #page .blue-wrap, #page .tabs, #page .chips')]
+      .filter(el => getComputedStyle(el).backgroundColor === 'rgb(255, 255, 255)').length);
+    ok(whites === 0, '深色' + tab + '页无白底残留');
+    await shot(shotName);
+  }
+  /* 深色记工表单 */
+  await page.click('[data-act="tab"][data-tab="calendar"]');
+  await page.waitForTimeout(450);
+  await page.click('.cal-day.today');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="day-record"]');
+  await page.waitForTimeout(500);
+  const formWhite = await page.evaluate(() => [...document.querySelectorAll('#overlay .form-card, #overlay .ov-head, #overlay .ov-foot, #overlay .kind-tabs')]
+    .filter(el => getComputedStyle(el).backgroundColor === 'rgb(255, 255, 255)').length);
+  ok(formWhite === 0, '深色记工表单无白底残留');
+  await shot('64-dark-record-form');
+  await page.evaluate(() => window.handleBack());
+  await page.waitForTimeout(500);
+  /* 跟随系统：模拟系统深色应保持深色，切浅色恢复 */
+  await page.click('[data-act="tab"][data-tab="mine"]');
+  await page.waitForTimeout(450);
+  await page.click('[data-act="appearance-open"]');
+  await page.waitForTimeout(300);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.click('[data-act="appearance-set"][data-v="system"]');
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(() => document.documentElement.dataset.appearance) === 'dark', '跟随系统+系统深色=深色');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(() => document.documentElement.dataset.appearance) === 'light', '系统切浅色自动跟随');
+  await page.click('[data-act="appearance-set"][data-v="light"]');
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(() => document.documentElement.dataset.appearance) === 'light', '切回浅色恢复');
+  await page.click('[data-act="close-sheet"]');
+  await page.waitForTimeout(300);
+
+  /* 启动动画浅色模式同样夜空帧（清 session 后重载模拟冷启动） */
+  await page.evaluate(() => sessionStorage.removeItem('jigong_splash_shown'));
+  await page.reload();
+  await page.waitForTimeout(420);
+  ok(await page.evaluate(() => !!document.getElementById('splash')), '冷启动再现启动动画');
+  await shot('66-splash-light');
+  await page.waitForFunction(() => window.__splashDone === true, null, { timeout: 4000 });
+  ok((await text('#page')).includes('本月工钱'), '启动动画后进日历');
+
+  /* 启动动画开关：关闭后冷启动直接进日历，设置持久化 */
+  await page.click('[data-act="tab"][data-tab="mine"]');
+  await page.waitForTimeout(450);
+  ok((await text('#page')).includes('启动动画'), '我的页有启动动画开关');
+  await page.evaluate(() => { window.__splashEnabledCalls = [];
+    window.AndroidBridge = { getVersion: () => '1.0.35', setDarkMode: () => {},
+      setSplashBars: () => {},
+      setSplashEnabled: (v) => window.__splashEnabledCalls.push(v) }; });
+  await page.click('[data-act="splash-toggle"]');
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(() => JSON.parse(localStorage.getItem('jigong_v1')).splashEnabled) === false,
+    '启动动画关闭已持久化');
+  ok(await page.evaluate(() => window.__splashEnabledCalls.includes(false)),
+    '关闭开关同步原生镜像（冷启动不闪）');
+  await shot('67-splash-toggle-off');
+  await page.evaluate(() => sessionStorage.removeItem('jigong_splash_shown'));
+  await page.reload();
+  await page.waitForTimeout(350);
+  ok(await page.evaluate(() => !document.getElementById('splash')), '关闭后冷启动无启动页直接进日历');
+  ok((await text('#page')).includes('本月工钱'), '关闭后直接日历已加载');
+  await page.click('[data-act="tab"][data-tab="mine"]');
+  await page.waitForTimeout(450);
+  await page.click('[data-act="splash-toggle"]');
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(() => JSON.parse(localStorage.getItem('jigong_v1')).splashEnabled) === true,
+    '启动动画重新开启已持久化');
+
+  /* v1.0.35 工人身份隔离：日历/统计/PDF 只算本人，不泄漏班组工人姓名 */
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('jigong_v1'));
+    s.role = 'worker'; s.hideMoney = false; s.appearance = 'light'; s.calProjectId = 'tp34';
+    s.projects = [{ id: 'tp34', name: '测试', type: 'team', workers: ['6'], createdAt: 1,
+      dian: { hours: 8, price: 500, otHours: 6 }, bao: { hours: 8, price: 260, otHours: 6 } }];
+    s.records = [
+      { id: 'a34', projectId: 'tp34', date: '2027-01-01', kind: 'dian', worker: '', amount: 500, workGong: 1, otHours: 0, note: '本人备注', createdAt: 1 },
+      { id: 'b34', projectId: 'tp34', date: '2027-01-01', kind: 'dian', worker: '6', amount: 500, workGong: 1, otHours: 0, createdAt: 2 },
+      { id: 'c34', projectId: 'tp34', date: '2026-12-31', kind: 'dian', worker: '', amount: 500, workGong: 1, otHours: 0, createdAt: 3 },
+      { id: 'd34', projectId: 'tp34', date: '2026-12-31', kind: 'dian', worker: '6', amount: 500, workGong: 1, otHours: 0, createdAt: 4 }
+    ];
+    localStorage.setItem('jigong_v1', JSON.stringify(s));
+    localStorage.setItem('jigong_v1_bak', JSON.stringify(s));
+  });
+  await page.reload();
+  await page.waitForTimeout(600);
+  const calTxt34 = await text('#page');
+  ok(calTxt34.includes('本月工钱') && calTxt34.includes('500') && !calTxt34.includes('1000'),
+    '工人身份日历只算本人工钱500不含班组');
+  const pdf34 = await page.evaluate(() => {
+    const scope = window.__jigongPdf.pdfScopeFor('calendar');
+    const rep = window.__jigongPdf.buildMergedReport(false, ['2026-12', '2027-1'], scope);
+    return { personalOnly: scope.personalOnly, wage: rep.totals.wage, gong: rep.totals.gong,
+      notes: rep.rows.map(r => r.notes.join('；')).join('；') };
+  });
+  ok(pdf34.personalOnly === true && pdf34.wage === 1000 && pdf34.gong === 2,
+    '工人身份PDF只含本人两月1000元2个工: ' + JSON.stringify(pdf34));
+  const longNotePages = await page.evaluate(() => {
+    const scope = window.__jigongPdf.pdfScopeFor('calendar');
+    const rep = window.__jigongPdf.buildMergedReport(false, ['2026-12', '2027-1'], scope);
+    rep.sections[0].rows[30].notes = ['这是一条非常非常长的备注'.repeat(12)];
+    return window.__jigongPdf.drawReportPages(rep).length;
+  });
+  ok(longNotePages === 3, '备注过长自动缩字不撑页（2月+总计仍3页）');
+  const otDash = await page.evaluate(() => {
+    const scope = window.__jigongPdf.pdfScopeFor('calendar');
+    const rep = window.__jigongPdf.buildMergedReport(false, ['2026-12'], scope);
+    const drawn = [];
+    const orig = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (t, x, y) {
+      drawn.push({ t: String(t), color: this.fillStyle }); return orig.call(this, t, x, y);
+    };
+    try { window.__jigongPdf.drawReportPages(rep); }
+    finally { CanvasRenderingContext2D.prototype.fillText = orig; }
+    return drawn;
+  });
+  ok(otDash.filter(d => d.t === '0').length === 1, 'PDF上班无加班不画0（仅合计行保留0）');
+  ok(otDash.filter(d => d.t === '—').length >= 31 && otDash.some(d => d.t === '—' && d.color === '#bbbbbb'),
+    'PDF无加班横杠与无记录行同款同色');
+  ok(otDash.some(d => d.t === '合计'), 'PDF合计行保留');
+  ok(!pdf34.notes.includes('工人：') && pdf34.notes.includes('本人备注'),
+    '工人身份PDF备注无班组姓名、保留本人备注');
+  await page.click('[data-act="tab"][data-tab="stats"]');
+  await page.waitForTimeout(450);
+  ok(await page.locator('[data-act="stats-worker"]').count() === 0, '工人身份统计不显示选工人');
+  const statsTxt34 = await text('#page');
+  ok(statsTxt34.includes('¥500') && !statsTxt34.includes('¥1000'), '工人身份统计本月点工只算本人¥500（未结算累计1000为本人两月）');
+
+  assert.deepStrictEqual(errors, [], '页面 JS 错误: ' + errors.join(' | ')); checks++;
+
+  await browser.close();
+  console.log(`UI 检查全部通过：${checks} 条断言，73 张截图（含PDF、主题、底栏毛玻璃、自动备份、班组总览/批量记工/工人明细/工人日历/批量生成PDF/iPhone15ProMax适配）`);
+})().catch(e => { console.error('UI 检查失败:', e.message); process.exit(1); });

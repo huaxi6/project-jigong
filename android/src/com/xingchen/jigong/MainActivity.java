@@ -81,6 +81,7 @@ public class MainActivity extends Activity {
     private static final String DEFAULT_UPDATE_MANIFEST_URL = "";
     private static final String PREFS = "app_prefs";
     private static final String KEY_MANIFEST_URL = "update_manifest_url";
+    private static final String KEY_SPLASH_ENABLED = "splash_enabled";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_BACKUP_DIR = 1002;
     private static final int REQ_BACKUP_FILE = 1003;
@@ -106,6 +107,10 @@ public class MainActivity extends Activity {
     private volatile HttpURLConnection updateConn = null;
     private volatile File downloadedApk = null;
     private boolean usingFallback = false;
+    // 启动页全屏（v1.0.31 方案二）：启动期间内容延伸系统栏下、透明栏白图标；
+    // 结束恢复深浅模式配色。开关镜像存原生，冷启动首帧即正确、关闭不闪。
+    private volatile boolean splashBars = true;
+    private volatile boolean darkMode = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -120,8 +125,10 @@ public class MainActivity extends Activity {
         applyHighRefreshRate();
 
         try {
+            splashBars = getSharedPreferences(PREFS, MODE_PRIVATE)
+                    .getBoolean(KEY_SPLASH_ENABLED, true);
             rootLayout = new FrameLayout(this);
-            rootLayout.setBackgroundColor(BG_COLOR);
+            rootLayout.setBackgroundColor(splashBars ? 0xFF04122E : BG_COLOR);
             webView = createWebView();
             rootLayout.addView(webView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -446,23 +453,51 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
-    private void hideSystemBars() {
-        // 记工不做沉浸式全屏：显示浅色系统栏，页面用 safe-area 内边距避开挖孔与手势区。
+    private void hideSystemBars() { applySystemBars(); }
+
+    /** 系统栏：启动页期间透明+白图标且内容延伸栏下（夜空铺满无白边）；
+        结束后恢复 decorFits 与深浅模式配色。 */
+    private void applySystemBars() {
         try {
+            Window w = getWindow();
+            w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            boolean lightIcons = !splashBars && !darkMode;
+            if (splashBars) {
+                w.setStatusBarColor(Color.TRANSPARENT);
+                w.setNavigationBarColor(Color.TRANSPARENT);
+            } else {
+                int bar = darkMode ? Color.parseColor("#121417") : Color.WHITE;
+                w.setStatusBarColor(bar);
+                w.setNavigationBarColor(bar);
+            }
+            View decor = w.getDecorView();
             if (Build.VERSION.SDK_INT >= 30) {
-                try { getWindow().setDecorFitsSystemWindows(true); } catch (Throwable ignored) {}
-                WindowInsetsController c = getWindow().getInsetsController();
+                try { w.setDecorFitsSystemWindows(!splashBars); } catch (Throwable ignored) {}
+                WindowInsetsController c = w.getInsetsController();
                 if (c != null) {
-                    c.setSystemBarsAppearance(
-                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                    int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    c.setSystemBarsAppearance(lightIcons ? mask : 0, mask);
                 }
             } else {
-                getWindow().getDecorView().setSystemUiVisibility(
-                        View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                                | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+                int flags = decor.getSystemUiVisibility();
+                if (splashBars) {
+                    flags |= View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+                } else {
+                    flags &= ~(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+                }
+                if (Build.VERSION.SDK_INT >= 23) {
+                    if (lightIcons) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                }
+                if (Build.VERSION.SDK_INT >= 26) {
+                    if (lightIcons) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                decor.setSystemUiVisibility(flags);
             }
         } catch (Throwable ignored) {}
     }
@@ -741,7 +776,35 @@ public class MainActivity extends Activity {
 
     /** 历史版本更新日志（每次发布新版时在本列表顶部追加一条）。 */
     private static final String CHANGELOG_HISTORY =
-                        "v1.0.29（2027-01-01）\n"
+                        "v1.0.36（2027-01-01）\n"
+            + "【优化】班组长批量记工/批量生成 PDF 选择器重构为夜空星轨抽屉：选日期日历网格带昨天/今天/明天快捷，选项目列表勾选带工人人数与点工单价，选月份年份切换12月网格未来月份置灰，不再弹系统白绿弹窗，深浅色适配、返回逐层\n"
+            + "\n"
+            + "v1.0.35（2027-01-01）\n"
+            + "【优化】PDF 当天上班没记加班时，加班列划横杠不再显示 0，合计不变\n"
+            + "【优化】日历顶行星轨星座动态装饰：虚线星轨流动、星点闪烁、星座连线微光，浅色浅蓝金月\n"
+            + "\n"
+            + "v1.0.34（2027-01-01）\n"
+            + "【修复】工人身份生成 PDF 不再出现班组长员工姓名，工人身份日历/统计/PDF 只算本人记录，不再误算班组工钱个工\n"
+            + "【优化】PDF 每月整月一页：单月一页、多月每页一月加末页总计，备注过长自动缩字不撑页\n"
+            + "【优化】导出 PDF 按钮上移顶行右上角小胶囊，月份行居中，统计页同步\n"
+            + "\n"
+            + "v1.0.33（2027-01-01）\n"
+            + "【优化】分享按钮重构为蓝色胶囊「导出 PDF」，日历/统计右上角一眼可见，主题色跟随、深浅色适配\n"
+            + "\n"
+            + "v1.0.32（2027-01-01）\n"
+            + "【优化】分享 PDF 改为选月份页：点分享直接选月份（快捷本月/近3月/近6月/全年，可多选跨年），右上角切换显示/隐藏工资、默认隐藏，可合并一份或每月一份\n"
+            + "\n"
+            + "v1.0.31（2027-01-01）\n"
+            + "【优化】备份设置二级页：我的页五项备份合并为「备份设置」一项，点进二级页彩色图标列表，入口显示上次自动备份时间\n"
+            + "【修复】日历查看项目「切换」按钮灰色阴影遮涂：改浅蓝胶囊，深浅色都干净\n"
+            + "【优化】启动页全屏：夜空铺满透明状态栏白图标无白边，结束恢复深浅配色，关闭启动动画不闪\n"
+            + "\n"
+            + "v1.0.30（2027-01-01）\n"
+            + "【新增】深色模式：我的页外观设置可选浅色/深色/跟随系统，全 app 深色适配，主题色与标记色保持可读，PDF 仍白底\n"
+            + "【优化】页面切换滑动动画：底栏切页按方向左右滑入，二级页右滑入、返回左滑出\n"
+            + "【新增】启动动画：深蓝夜空星点，图标放大光圈扩散，显示1.5秒淡出进日历（数据后台同时加载，我的页可关闭）\n"
+            + "\n"
+            + "v1.0.29（2027-01-01）\n"
             + "【新增】发现新版本改为底部毛玻璃抽屉：日志条目列表，点立即更新原地变下载进度（百分比/大小/速度/三段状态，可取消、可后台下载）\n"
             + "【优化】历史更新日志改为版本卡片：当前版本高亮，新增/优化/修复彩色标签\n"
             + "【修复】iPhone 备份位置只保留默认本机 Documents，删除自定义选项与失效提示\n"
@@ -936,6 +999,34 @@ public class MainActivity extends Activity {
     public class Bridge {
         @JavascriptInterface
         public String getVersion() { return currentVersionName(); }
+
+        /** 深色模式（v1.0.30）：存状态，系统栏配色统一由 applySystemBars；
+            启动页期间保持透明白图标，结束后按此恢复。 */
+        @JavascriptInterface
+        public void setDarkMode(final boolean dark) {
+            darkMode = dark;
+            runOnUiThread(() -> applySystemBars());
+        }
+
+        /** 启动页全屏开关：true=透明系统栏白图标，false=恢复深浅配色。 */
+        @JavascriptInterface
+        public void setSplashBars(final boolean active) {
+            splashBars = active;
+            runOnUiThread(() -> {
+                if (rootLayout != null)
+                    rootLayout.setBackgroundColor(active ? 0xFF04122E : BG_COLOR);
+                applySystemBars();
+            });
+        }
+
+        /** 启动动画开关镜像存原生：冷启动首帧就知道开/关，关闭不闪夜空。 */
+        @JavascriptInterface
+        public void setSplashEnabled(final boolean enabled) {
+            try {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putBoolean(KEY_SPLASH_ENABLED, enabled).apply();
+            } catch (Throwable ignored) {}
+        }
 
         /** 手动检查更新：统一走 www JS 的 GitHub Releases 检查。 */
         @JavascriptInterface

@@ -62,10 +62,43 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
     await page.waitForTimeout(250);
   }
 
+  /* v1.0.30 启动动画方案四：夜空星点帧 + 约1秒淡出移除不挡记工 */
+  const splashInfo = await page.evaluate(() => {
+    const sp = document.getElementById('splash');
+    return sp ? { stars: sp.querySelectorAll('.sp-star').length,
+      txt: sp.textContent, pe: getComputedStyle(sp).pointerEvents } : null;
+  });
+  ok(splashInfo && splashInfo.stars >= 80 && splashInfo.txt.includes('项目记工')
+    && splashInfo.txt.includes('正在打开'), '启动动画夜空星点+名称: ' + JSON.stringify(splashInfo));
+  ok(splashInfo.pe === 'none', '启动动画不挡点击');
+  const splashFull = await page.evaluate(() => {
+    const sp = document.getElementById('splash');
+    const r = sp.getBoundingClientRect();
+    return { h: r.height, ih: window.innerHeight, w: r.width, iw: window.innerWidth,
+      bodyBg: getComputedStyle(document.body).backgroundColor };
+  });
+  ok(splashFull.h >= splashFull.ih && splashFull.w >= splashFull.iw
+    && splashFull.bodyBg === 'rgb(4, 18, 46)',
+    '启动层100dvh全屏铺满无白边: ' + JSON.stringify(splashFull));
+  ok((await text('#page')).includes('本月工钱'), '启动页下日历已后台加载好');
+  await shot('65-splash');
+  await page.waitForFunction(() => window.__splashDone === true, null, { timeout: 4000 });
+  ok(await page.evaluate(() => !document.getElementById('splash')), '启动动画淡出后彻底移除');
+  const fadeAt = await page.evaluate(() => window.__splashFadeAt || 0);
+  ok(fadeAt >= 1450 && fadeAt <= 2600, '启动页显示约1.5秒后淡出 fadeAt=' + Math.round(fadeAt));
+
   /* 1 日历页（首启预置未命名，本月0） */
   ok((await text('#page')).includes('本月工钱'), '日历页有本月工钱卡');
   ok((await text('#page')).includes('本月还未记工'), '空状态提示');
   ok((await text('.cal-proj-btn')).includes('全部项目'), '日历项目选择器默认全部项目');
+  const swLight = await page.evaluate(() => {
+    const el = document.querySelector('.cal-proj-switch');
+    const cs = el ? getComputedStyle(el) : null;
+    return { has: !!el, legacy: !!document.querySelector('.cal-proj-btn .switch'),
+      bg: cs && cs.backgroundColor, w: el && el.getBoundingClientRect().width };
+  });
+  ok(swLight.has && !swLight.legacy && swLight.bg !== 'rgb(215, 219, 224)' && swLight.w > 52,
+    '切换按钮浅蓝胶囊无灰影（class改名）: ' + JSON.stringify(swLight));
   await shot('01-calendar');
 
   /* 点今天 -> 记工表单：1个工+加班3小时=750 */
@@ -150,7 +183,7 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
   await page.click('[data-act="tab"][data-tab="mine"]');
   await page.waitForTimeout(200);
   const mine = await text('#page');
-  ok(mine.includes('检查更新') && mine.includes('导出备份') && mine.includes('v1.0.29'), '我的页含更新/备份/版本');
+  ok(mine.includes('检查更新') && mine.includes('备份设置') && !mine.includes('导出备份') && mine.includes('v1.0.36'), '我的页五项合并为备份设置入口+版本');
   await shot('10-mine');
 
   /* 数据持久化：刷新后仍在 */
@@ -656,87 +689,77 @@ function ok(c, msg) { assert.ok(c, msg); checks++; console.log('  ok -', msg); }
     };
   });
   ok(await page.locator('[data-act="share-month"]').count() === 1, '主日历页分享按钮保留');
+  const shareBtn = await page.evaluate(() => { const b = document.querySelector('[data-act="share-month"]');
+    const cs = getComputedStyle(b), r = b.getBoundingClientRect();
+    return { txt: b.textContent.trim(), radius: cs.borderRadius, color: cs.color,
+      bg: cs.backgroundImage, h: r.height, right: r.right, iw: window.innerWidth,
+      top: r.top, ymTop: document.querySelector('.month-row .ym').getBoundingClientRect().top,
+      ymCx: (() => { const y = document.querySelector('.month-row .ym').getBoundingClientRect(); return y.left + y.width / 2; })() }; });
+  ok(shareBtn.txt.includes('导出 PDF') && shareBtn.radius === '999px' && shareBtn.color === 'rgb(255, 255, 255)'
+    && shareBtn.bg.includes('linear-gradient') && shareBtn.h >= 36 && shareBtn.h <= 40
+    && shareBtn.right <= shareBtn.iw && shareBtn.top < shareBtn.ymTop
+    && Math.abs(shareBtn.ymCx - shareBtn.iw / 2) < 24,
+    'v1.0.35 导出按钮顶行右上角小胶囊+月份行居中: ' + JSON.stringify(shareBtn));
+  const starry = await page.evaluate(() => {
+    const d = document.querySelector('.starry-deco'), b = document.querySelector('[data-act="share-month"]');
+    if (!d) return null;
+    const dr = d.getBoundingClientRect(), br = b.getBoundingClientRect();
+    return { right: dr.right, btnLeft: br.left, top: dr.top, btnTop: br.top,
+      orbitAnim: getComputedStyle(d.querySelector('.orbit')).animationName,
+      twAnim: getComputedStyle(d.querySelector('.tw')).animationName,
+      constelAnim: getComputedStyle(d.querySelector('.constel')).animationName,
+      moon: getComputedStyle(d.querySelector('.moon')).fill };
+  });
+  ok(starry && starry.right <= starry.btnLeft && Math.abs(starry.top - starry.btnTop) < 12
+    && starry.orbitAnim === 'starry-flow' && starry.twAnim === 'starry-twinkle'
+    && starry.constelAnim === 'starry-glow',
+    '星轨星座装饰在顶行左侧不抢导出按钮且动态: ' + JSON.stringify(starry));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  ok(await page.evaluate(() =>
+    getComputedStyle(document.querySelector('.starry-deco .orbit')).animationName === 'none'),
+    '减弱动态时星轨静止');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  /* v1.0.32：点分享直接进选月份页，默认隐藏工资、默认选当前月 */
+  await page.evaluate(() => { window.__pdfShares = null;
+    window.AndroidBridge.sharePdfs = j => { window.__pdfShares = JSON.parse(j); }; });
   await page.click('[data-act="share-month"]');
   await page.waitForTimeout(350);
-  const sheetTxt = await text('#sheet');
-  ok(sheetTxt.includes('显示工资生成') && sheetTxt.includes('隐藏工资生成'), '分享先弹显示/隐藏工资选择sheet');
-  ok(!(await page.evaluate(() => window.__pdfShare)), '选择前不生成PDF');
-  await shot('24-pdf-choice');
-  /* 返回关 sheet */
+  const psTxt = await text('#overlay');
+  ok(psTxt.includes('生成 PDF') && psTxt.includes('隐藏工资') && psTxt.includes('本月')
+    && psTxt.includes('近3月') && psTxt.includes('全年') && psTxt.includes('合并成一份 PDF')
+    && psTxt.includes('每月一份 PDF'), '分享直接进选月份页（无先选显示隐藏一步）');
+  ok(await page.evaluate(() =>
+    document.querySelector('[data-act="pdfshare-wage"][data-v="hide"]').classList.contains('on')
+    && !document.querySelector('[data-act="pdfshare-wage"][data-v="show"]').classList.contains('on')),
+    '默认隐藏工资态');
+  ok(!/¥\d/.test(psTxt) && psTxt.includes('不含工资'), '隐藏态摘要无金额');
+  ok(await page.evaluate(() => {
+    const now = new Date();
+    const sel = [...document.querySelectorAll('.ps-month.on')].map(b => b.dataset.v);
+    return sel.length === 1 && sel[0] === now.getFullYear() + '-' + (now.getMonth() + 1);
+  }), '默认只选当前月');
+  ok(!(await page.evaluate(() => window.__pdfShare)), '生成前不生成PDF');
+  await shot('71-pdfshare-hide');
+  /* 返回退回日历 */
   await back();
   await page.waitForTimeout(300);
-  ok(!(await page.evaluate(() => document.querySelector('#sheet').classList.contains('show'))), '返回键关PDF选择sheet');
+  ok(!(await overlayShown()), '返回键退回日历（选月份页逐层退）');
+  /* 切显示工资 + 生成单月 */
   await page.click('[data-act="share-month"]');
   await page.waitForTimeout(350);
-  await page.click('[data-act="pdf-gen"][data-v="show"]');
+  ok(await page.evaluate(() =>
+    document.querySelector('[data-act="pdfshare-wage"][data-v="hide"]').classList.contains('on')),
+    '每次进入默认隐藏（不记住上次显示）');
+  await page.click('[data-act="pdfshare-wage"][data-v="show"]');
+  await page.waitForTimeout(250);
+  const psShowTxt = await text('#overlay');
+  ok(psShowTxt.includes('显示工资') && /工资合计 ¥/.test(psShowTxt), '显示态摘要带工资合计');
+  await shot('72-pdfshare-show');
+  await page.click('[data-act="pdfshare-gen"]');
   await page.waitForTimeout(900);
   const pdfShare = await page.evaluate(() => window.__pdfShare);
-  ok(!!pdfShare, '选显示工资触发 PDF 生成（原生桥 sharePdf）');
+  ok(!!pdfShare, '显示工资生成单月 PDF（原生桥 sharePdf）');
   ok(/^测试-\d{4}年\d{1,2}月\.pdf$/.test(pdfShare.name) && !/显示|隐藏|工资|工地记工|项目记工/.test(pdfShare.name), '显示版PDF文件名只含项目月份无后缀: ' + pdfShare.name);
+  ok(!(await overlayShown()), '生成后回日历页');
   const pdfBuf = Buffer.from(pdfShare.b64, 'base64');
   ok(pdfBuf.subarray(0, 4).toString() === '%PDF', '样例PDF文件头 %PDF');
-  ok(pdfBuf.length > 50000, '样例PDF大小合理: ' + pdfBuf.length + ' 字节');
-  const pdfText = pdfBuf.toString('latin1');
-  ok(/\/Count 2/.test(pdfText), '样例PDF共2页（全月逐日分页）');
-  fs.writeFileSync(path.join(DIR, pdfShare.name), pdfBuf);
-  /* 把 PDF 两页渲染图存下来肉眼检查 */
-  const pageImgs = await page.evaluate(() => {
-    const report = window.__jigongPdf.buildCalendarReport(true);
-    const hidden = window.__jigongPdf.buildCalendarReport(false);
-    return {
-      filename: report.filename, rows: report.rows.length,
-      totals: report.totals, subtitle: report.subtitle, title: report.title,
-      summary: report.summary, showWage: report.showWage,
-      cols: window.__jigongPdf.pdfColumns(report.showProject, true).map(c => c.key),
-      hiddenFilename: hidden.filename, hiddenShowWage: hidden.showWage,
-      hiddenCols: window.__jigongPdf.pdfColumns(hidden.showProject, false).map(c => c.key),
-      hiddenNotes: hidden.rows.map(r => r.notes.join('；')).join('|'),
-      restRow: report.rows[3], hiddenRestRow: hidden.rows[3],
-      allNotes: report.rows.map(r => r.notes.join('；')).join('|'),
-      hiddenSummary: hidden.summary, hiddenSubtitle: hidden.subtitle,
-      imgs: window.__jigongPdf.drawReportPages(report).map(cv => cv.toDataURL('image/png')),
-      hiddenImgs: window.__jigongPdf.drawReportPages(hidden).map(cv => cv.toDataURL('image/png'))
-    };
-  });
-  eq(pageImgs.rows, new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate(), 'PDF全月逐日行数');
-  function eq(a, b, msg) { assert.strictEqual(a, b, msg); checks++; console.log('  ok -', msg); }
-  eq(pageImgs.totals.wage, 1660, 'PDF合计工资=525+260+350+525');
-  eq(pageImgs.totals.gong, 3, 'PDF合计上班3个工');
-  eq(pageImgs.totals.ot, 6, 'PDF合计加班6小时');
-  ok(!pageImgs.title, 'PDF无大标题');
-  ok(!pageImgs.subtitle.includes('张三') && !pageImgs.subtitle.includes('姓名'), 'PDF副信息无姓名');
-  ok(pageImgs.subtitle.includes('项目：测试') && pageImgs.subtitle.includes('生成日期'), 'PDF副信息保留项目/月份/生成日期');
-  eq(pageImgs.summary.length, 2, 'PDF汇总只剩两项');
-  ok(pageImgs.summary[0][0] === '上班总个工' && pageImgs.summary[1][0] === '加班总小时', 'PDF汇总为个工+加班');
-  ok(!JSON.stringify(pageImgs.summary).includes('¥'), 'PDF汇总无金额');
-  ok(pageImgs.cols.includes('wage'), '显示版有当日工资列');
-  eq(pageImgs.hiddenShowWage, false, '隐藏版showWage=false');
-  ok(!pageImgs.hiddenCols.includes('wage'), '隐藏版无当日工资列');
-  ok(/^测试-\d{4}年\d{1,2}月\.pdf$/.test(pageImgs.hiddenFilename) && !/显示|隐藏|工资|工地记工|项目记工/.test(pageImgs.hiddenFilename), '隐藏版文件名只含项目月份无后缀: ' + pageImgs.hiddenFilename);
-  eq(pageImgs.hiddenFilename, pageImgs.filename, '显示/隐藏两版文件名相同（均无后缀）');
-  ok(!pageImgs.hiddenNotes.includes('¥') && !/\d+(\.\d+)?\s*元/.test(pageImgs.hiddenNotes), '隐藏版备注无金额');
-  ok(pageImgs.hiddenNotes.includes('工量 砌砖 10㎡'), '隐藏版备注保留工量数量');
-  ok(!pageImgs.hiddenNotes.includes('借支') && !pageImgs.allNotes.includes('借支'), '显示/隐藏版PDF备注均无借支字样');
-  ok(pageImgs.restRow.rest && !pageImgs.restRow.hasWork, 'PDF休息日行rest无上班（上班列显示休）');
-  ok(!pageImgs.allNotes.includes('天气不好') && !pageImgs.hiddenNotes.includes('天气不好'), 'PDF显示/隐藏版均不写休息原因');
-  ok(pageImgs.hiddenRestRow.rest, '隐藏版PDF休息日同样休');
-  pageImgs.imgs.forEach((url, i) => {
-    fs.writeFileSync(path.join(DIR, 'screenshot-2' + (2 + i) + '-pdf-show-page' + (i + 1) + '.png'),
-      Buffer.from(url.split(',')[1], 'base64'));
-  });
-  pageImgs.hiddenImgs.forEach((url, i) => {
-    fs.writeFileSync(path.join(DIR, 'screenshot-2' + (5 + i) + '-pdf-hide-page' + (i + 1) + '.png'),
-      Buffer.from(url.split(',')[1], 'base64'));
-  });
-  console.log('样例PDF已保存，显示版渲染图 screenshot-22/23，隐藏版 screenshot-25/26');
-  /* 统计页分享同样生成 PDF */
-  await page.evaluate(() => { window.__pdfShare = null; });
-  await page.click('[data-act="tab"][data-tab="stats"]');
-  await page.waitForTimeout(300);
-  await page.click('[data-act="share-stats"]');
-  await page.waitForTimeout(350);
-  ok((await text('#sheet')).includes('隐藏工资生成'), '统计分享也弹选择sheet');
-  await page.click('[data-act="pdf-gen"][data-v="show"]');
-  await page.waitForTimeout(900);
-  const statsPdf = await page.evaluate(() => window.__pdfShare);
-  ok(!!statsPdf && /^全部项目-\d{4}-\d{2}-\d{2}至\d{4}-\d{2}-\d{2}\.pdf$/.test(statsPdf.name) && !/显示|隐藏|工资|工地记工|项目记工/.test(statsPdf.name), '统计版PDF文件名只含项目范围无后缀: ' + (statsPdf && statsPdf.name));
