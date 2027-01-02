@@ -220,7 +220,7 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         }
         if !failed.isEmpty {
             reportNativeToast("已生成 \(urls.count) 份 " + kind.label
-                + "，失败 " + failed.count + " 份：" + failed.joined(separator: "、"))
+                + "，失败 \(failed.count) 份：" + failed.joined(separator: "、"))
         } else {
             reportNativeToast(urls.count == 1
                 ? kind.label + " 已保存到本机 Documents/" + kind.folder + "："
