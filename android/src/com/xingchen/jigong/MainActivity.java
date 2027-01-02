@@ -119,16 +119,18 @@ public class MainActivity extends Activity {
             requestWindowFeature(Window.FEATURE_NO_TITLE);
         } catch (Throwable ignored) {}
         try {
+            splashBars = getSharedPreferences(PREFS, MODE_PRIVATE)
+                    .getBoolean(KEY_SPLASH_ENABLED, true);
+        } catch (Throwable ignored) {}
+        try {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         } catch (Throwable ignored) {}
         applyHighRefreshRate();
 
         try {
-            splashBars = getSharedPreferences(PREFS, MODE_PRIVATE)
-                    .getBoolean(KEY_SPLASH_ENABLED, true);
             rootLayout = new FrameLayout(this);
-            rootLayout.setBackgroundColor(splashBars ? 0xFF04122E : BG_COLOR);
+            rootLayout.setBackgroundColor(BG_COLOR);
             webView = createWebView();
             rootLayout.addView(webView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -776,7 +778,23 @@ public class MainActivity extends Activity {
 
     /** 历史版本更新日志（每次发布新版时在本列表顶部追加一条）。 */
     private static final String CHANGELOG_HISTORY =
-                        "v1.0.50（2027-01-02）\n"
+                        "v1.0.58（2027-01-02）\n"
+                        + "【新增】双系统生成文档：日历/统计「导出 PDF」改「生成文档」，点开选生成 PDF 格式或 Excel 格式；Excel 为清爽蓝表格（汇总卡/公式合计/多月分表+总计表），默认隐藏工资\n【新增】双系统班组长「批量生成 PDF」改「批量生成文档」，可选 PDF 或 Excel，Excel 可一人一份或合并一份（每人一表+汇总表）、默认隐藏工资\n【优化】双系统返回动画：左边缘侧滑跟手，上一页在下方露出，松手达阈值返回、未达弹回；返回按钮二级页顺滑滑出，弹窗关闭滑出不卡顿\n\n"
+                        + "v1.0.57（2027-01-02）\n"
+                        + "【优化】安卓返回动画：左边缘侧滑跟手，上一页在下方露出，松手达阈值返回、未达弹回；返回键/返回按钮二级页顺滑滑出，弹窗关闭滑出不卡顿\n【新增】安卓班组长「批量生成 PDF」改「批量生成文档」，可选生成 PDF 或 Excel 格式，Excel 可一人一份或合并一份（每人一表+汇总表）、默认隐藏工资；苹果不改\n\n"
+                        + "v1.0.56（2027-01-02）\n"
+                        + "【新增】安卓生成文档：日历/统计「导出 PDF」改「生成文档」，点开选生成 PDF 格式或 Excel 格式；Excel 为清爽蓝表格（汇总卡/公式合计/多月分表+总计表），默认隐藏工资；苹果不改\n\n"
+                        + "v1.0.55（2027-01-02）\n"
+                        + "【优化】安卓取消启动白屏/蓝屏修复，启动状态回退到 v1.0.52；苹果不改\n\n"
+                        + "v1.0.54（2027-01-02）\n"
+                        + "【修复】安卓启动不再先纯蓝屏：系统首帧显示夜空星月记工图，原生夜空层无缝衔接启动页；苹果不改\n\n"
+                        + "v1.0.53（2027-01-02）\n"
+                        + "【修复】安卓打开 app 直接显示夜空启动页，不再先白屏再出现启动页；苹果不改\n\n"
+                        + "v1.0.52（2027-01-02）\n"
+                        + "【优化】安卓取消界面风格增加：删除新中式宣纸/活力撞色与界面风格二级页，恢复「主题设置」8种主题色；苹果不改\n\n"
+                        + "v1.0.51（2027-01-02）\n"
+                        + "【新增】安卓界面风格：我的页「主题设置」改为「界面风格」二级页（方案一纵向列表），新增新中式宣纸与活力撞色，点选全 app 立即换肤自动保存，安卓删除主题色；苹果不改\n\n"
+                        + "v1.0.50（2027-01-02）\n"
                         + "【优化】统计页与项目页重构为工业黑卡（方案一）：警示条、黑卡汇总、硬阴影卡片、黑色分段切换，与日历/我的页同款，主色跟随主题，深浅色适配；班组总览同步同款\n\n"
                         + "v1.0.49（2027-01-01）\n"
                         + "【修复】iPhone竖屏灵动岛遮挡：日历顶栏避开灵动岛安全区，警示条/徽章/导出PDF下移不再被遮\n【优化】锁定竖屏，只适配手机，不再适配平板/折叠屏/横屏\n"
@@ -1050,8 +1068,6 @@ public class MainActivity extends Activity {
         public void setSplashBars(final boolean active) {
             splashBars = active;
             runOnUiThread(() -> {
-                if (rootLayout != null)
-                    rootLayout.setBackgroundColor(active ? 0xFF04122E : BG_COLOR);
                 applySystemBars();
             });
         }
@@ -1240,6 +1256,148 @@ public class MainActivity extends Activity {
                     }
                 });
             }).start();
+        }
+
+
+        /** 分享 Excel 记工表（v1.0.56 安卓、v1.0.58 双系统）：网页生成 .xlsx 后传 base64，
+         *  原生存一份到「下载」文件夹，再弹系统分享面板发送。
+         *  MIME 为 xlsx 官方类型，WPS/微信可直接打开。 */
+        private static final String XLSX_MIME =
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+        @JavascriptInterface
+        public void shareExcel(final String name, final String base64) {
+            new Thread(() -> {
+                final String fileName = safeExcelName(name);
+                try {
+                    byte[] bytes = decodeExcel(base64);
+                    final boolean saved = saveExcelBytes(fileName, bytes);
+                    runOnUiThread(() -> {
+                        toast(saved ? "Excel 已保存到「下载」文件夹：" + fileName
+                                : "Excel 已生成：" + fileName);
+                        try {
+                            Intent i = new Intent(Intent.ACTION_SEND);
+                            i.setType(XLSX_MIME);
+                            i.putExtra(Intent.EXTRA_STREAM, excelCacheUri(fileName));
+                            i.putExtra(Intent.EXTRA_SUBJECT, fileName);
+                            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            startActivity(Intent.createChooser(i, "分享 Excel 记工表"));
+                        } catch (Throwable e) {
+                            toast("打开分享失败，Excel 已在下载文件夹：" + fileName);
+                        }
+                    });
+                } catch (Throwable e) {
+                    runOnUiThread(() -> toast("Excel 生成失败，请重试"));
+                }
+            }).start();
+        }
+
+        /** 每月一份 Excel 时多文件一次分享，单份失败不中断其余。 */
+        @JavascriptInterface
+        public void shareExcels(final String json) {
+            new Thread(() -> {
+                java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
+                java.util.ArrayList<String> names = new java.util.ArrayList<>();
+                int failed = 0, savedCount = 0;
+                try {
+                    org.json.JSONArray arr = new org.json.JSONArray(json);
+                    for (int k = 0; k < arr.length(); k++) {
+                        try {
+                            org.json.JSONObject o = arr.getJSONObject(k);
+                            String fileName = safeExcelName(o.optString("name", "记工.xlsx"));
+                            byte[] bytes = decodeExcel(o.getString("base64"));
+                            if (saveExcelBytes(fileName, bytes)) savedCount++;
+                            uris.add(excelCacheUri(fileName));
+                            names.add(fileName);
+                        } catch (Throwable e) { failed++; }
+                    }
+                } catch (Throwable e) {
+                    runOnUiThread(() -> toast("Excel 生成失败，请重试"));
+                    return;
+                }
+                final int doneCount = uris.size(), failCount = failed, saved = savedCount;
+                runOnUiThread(() -> {
+                    if (doneCount == 0) { toast("Excel 生成失败，请重试"); return; }
+                    toast("已保存 " + saved + " 份 Excel 到「下载」文件夹"
+                            + (failCount > 0 ? "，失败 " + failCount + " 份" : ""));
+                    try {
+                        Intent i;
+                        if (doneCount == 1) {
+                            i = new Intent(Intent.ACTION_SEND);
+                            i.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                        } else {
+                            i = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                            i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                            ClipData clip = ClipData.newUri(getContentResolver(),
+                                    "记工 Excel", uris.get(0));
+                            for (int k = 1; k < uris.size(); k++)
+                                clip.addItem(new ClipData.Item(uris.get(k)));
+                            i.setClipData(clip);
+                        }
+                        i.setType(XLSX_MIME);
+                        i.putExtra(Intent.EXTRA_SUBJECT,
+                                doneCount == 1 ? names.get(0) : doneCount + " 份记工 Excel");
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(Intent.createChooser(i, "分享 Excel 记工表"));
+                    } catch (Throwable e) {
+                        toast("打开分享失败，Excel 已在下载文件夹");
+                    }
+                });
+            }).start();
+        }
+
+        private String safeExcelName(String name) {
+            String safe = name == null ? "记工.xlsx"
+                    : name.replaceAll("[\\\\/:*?\"<>|]", "").trim();
+            if (safe.isEmpty()) safe = "记工.xlsx";
+            if (!safe.toLowerCase(Locale.ROOT).endsWith(".xlsx")) safe += ".xlsx";
+            return safe;
+        }
+
+        private byte[] decodeExcel(String base64) throws IOException {
+            byte[] bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+            if (bytes.length < 4 || bytes[0] != 'P' || bytes[1] != 'K')
+                throw new IOException("not xlsx");
+            return bytes;
+        }
+
+        private Uri excelCacheUri(String fileName) {
+            return Uri.parse("content://com.xingchen.jigong.apkprovider/excel/"
+                    + Uri.encode(fileName));
+        }
+
+        private boolean saveExcelBytes(String fileName, byte[] bytes) throws IOException {
+            File dir = new File(getCacheDir(), "excel");
+            if (!dir.exists()) dir.mkdirs();
+            File cache = new File(dir, fileName);
+            try (OutputStream os = new FileOutputStream(cache)) { os.write(bytes); }
+            boolean savedDownloads = false;
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                    v.put(MediaStore.Downloads.MIME_TYPE, XLSX_MIME);
+                    v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    Uri uri = getContentResolver().insert(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                    if (uri != null) {
+                        try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                            if (os != null) { os.write(bytes); savedDownloads = true; }
+                        }
+                    }
+                } else {
+                    File dl = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    File f = new File(dl, fileName);
+                    for (int n = 1; f.exists(); n++) {
+                        f = new File(dl, fileName.replaceAll("\\.xlsx$",
+                                " (" + n + ").xlsx"));
+                    }
+                    try (OutputStream os = new FileOutputStream(f)) {
+                        os.write(bytes); savedDownloads = true;
+                    }
+                }
+            } catch (Throwable ignored) {}
+            return savedDownloads;
         }
 
         private String safePdfName(String name) {

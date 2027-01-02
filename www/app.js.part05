@@ -1,3 +1,253 @@
+    + '<select id="worker-project" class="sheet-input">' + projOpts + '</select>'
+    + (editName ? '<button class="link-btn danger" data-act="team-worker-delete" data-name="' + esc(editName)
+        + '" style="margin-top:18px;font-size:15.5px">删除这个工人（只删名单，历史记录保留）</button>' : '')
+    + '</div>'
+    + '<div class="sh-foot"><button class="btn-primary" data-act="team-worker-save">'
+    +   (editName ? '保存' : '添加') + '</button></div>');
+  setTimeout(function () { var i = $('#worker-name'); if (i && !editName) i.focus(); }, 60);
+}
+function saveWorkerSheet() {
+  var name = ($('#worker-name').value || '').trim();
+  var note = ($('#worker-note').value || '').trim();
+  var pid = $('#worker-project').value;
+  if (!name) { toast('请填写工人姓名'); return; }
+  var dup = rosterNames().indexOf(name) >= 0 && name !== workerEditName;
+  if (dup) { toast('已有这个工人'); return; }
+  if (workerEditName && workerEditName !== name) {
+    /* 改名同步名册、各项目名单与历史记录，避免一人拆成两个 */
+    state.teamWorkers.forEach(function (w) { if (w.name === workerEditName) w.name = name; });
+    state.projects.forEach(function (p) {
+      p.workers = (p.workers || []).map(function (w) { return w === workerEditName ? name : w; });
+    });
+    state.records.forEach(function (r) { if (r.worker === workerEditName) r.worker = name; });
+    if (ui.statsWorker === workerEditName) ui.statsWorker = name;
+  }
+  ensureWorker(name, pid ? projById(pid) : null);
+  state.teamWorkers.forEach(function (w) { if (w.name === name) w.note = note; });
+  var wasEdit = !!workerEditName, oldName = workerEditName;
+  workerEditName = null;
+  save(); closeSheet();
+  if (wasEdit && ui.overlay === 'worker-table') openWorkerTable(name, '', true);
+  render();
+  toast(wasEdit ? '工人已保存' : '已添加工人「' + name + '」');
+  return oldName;
+}
+function deleteWorker(name) {
+  confirmSheet('删除工人', '确定删除「' + name + '」？只从工人名单删除，他/她的历史记工、借支记录都保留，统计里仍可按姓名查。',
+    '删除', function () {
+      state.teamWorkers = state.teamWorkers.filter(function (w) { return w.name !== name; });
+      state.projects.forEach(function (p) {
+        p.workers = (p.workers || []).filter(function (w) { return w !== name; });
+      });
+      save(); closeSheet();
+      if (ui.overlay === 'worker-table') popOverlay(); else render();
+      toast('已删除工人（历史记录保留）');
+    }, true);
+}
+/* 单人记工默认项目：工人所属第一个项目 > 上次批量项目 > 默认项目 */
+function workerDefaultProjectId(name) {
+  var mine = workerProjects(name);
+  if (mine.length) return mine[0].id;
+  if (state.lastBatchProjectId && projById(state.lastBatchProjectId)) return state.lastBatchProjectId;
+  return defaultFormProjectId();
+}
+
+/* ---------- 批量记工 ---------- */
+var batch = null;
+function openBatchSheet() {
+  var names = rosterNames();
+  if (!names.length) { toast('先添加工人'); return; }
+  if (!state.projects.length) { toast('先新建一个项目'); return; }
+  var teamFirst = state.projects.filter(function (p) { return p.type === 'team'; })[0];
+  batch = {
+    date: todayStr(),
+    projectId: (state.lastBatchProjectId && projById(state.lastBatchProjectId))
+      ? state.lastBatchProjectId : (teamFirst ? teamFirst.id : defaultFormProjectId()),
+    kind: 'dian', selected: [], q: '', mergeExcel: false, /* 默认不勾选；Excel默认一人一份 */
+    workChoice: 'one', workVal: '', halfType: '上午', restType: '正常休息',
+    otChoice: 'none', otHoursVal: ''
+  };
+  renderBatchSheet();
+}
+function collectBatch() {
+  if (!batch) return;
+  var g = function (id) { var el = document.getElementById(id); return el ? el.value : null; };
+  var q = g('batch-search'); if (q !== null) batch.q = q;
+  var v = g('batch-val'); if (v !== null) batch.workVal = v;
+  var ov = g('batch-otval'); if (ov !== null) batch.otHoursVal = ov;
+  var h = g('batch-half'); if (h) batch.halfType = h;
+  var r = g('batch-rest'); if (r) batch.restType = r;
+}
+function batchCalc() {
+  var p = projById(batch.projectId) || state.projects[0];
+  return workCalc(p[batch.kind], {
+    choice: batch.workChoice,
+    gong: batch.workChoice === 'gong' ? batch.workVal : '',
+    hours: batch.workChoice === 'hours' ? batch.workVal : '',
+    half: batch.halfType, otChoice: batch.otChoice, otHours: batch.otHoursVal
+  });
+}
+function batchWorkerListHtml() {
+  var list = filteredWorkerNames(batch.q);
+  if (!list.length) return '<div class="empty" style="padding:20px">没找到这个工人</div>';
+  return list.map(function (name) {
+    var on = batch.selected.indexOf(name) >= 0;
+    return '<button class="batch-check' + (on ? ' on' : '') + '" data-act="batch-toggle-worker" data-name="' + esc(name) + '">'
+      + '<span class="box">' + (on ? '✓' : '') + '</span><span style="flex:1">' + esc(name) + '</span>'
+      + todayBadge((batch.todayOf || {})[name]) + '</button>';
+  }).join('');
+}
+function renderBatchSheet() {
+  var names = rosterNames();
+  var now = new Date();
+  var ov = teamOverview(state.records, names, monthRange(now.getFullYear(), now.getMonth() + 1), todayStr());
+  var todayOf = {};
+  ov.workers.forEach(function (w) { todayOf[w.name] = w.today; });
+  batch.todayOf = todayOf;
+  var calc = batchCalc(), rest = batch.workChoice === 'rest';
+  function bopt(act, v, label, on, disabled) {
+    return '<button class="opt-btn' + (on ? ' on' : '') + '" data-act="' + act + '" data-v="' + v + '"'
+      + (disabled ? ' disabled' : '') + '>' + label + '</button>';
+  }
+  var workExtra = '';
+  if (batch.workChoice === 'gong' || batch.workChoice === 'hours') {
+    workExtra = '<div class="sheet-lab">' + (batch.workChoice === 'gong' ? '每人个工数' : '每人上班小时') + '</div>'
+      + '<input id="batch-val" class="sheet-input" type="number" inputmode="decimal" placeholder="'
+      + (batch.workChoice === 'gong' ? '如 1.5' : '如 8') + '" value="' + esc(batch.workVal) + '">';
+  } else if (batch.workChoice === 'half') {
+    workExtra = '<div class="sheet-lab">上下午</div><select id="batch-half" class="sheet-input">'
+      + ['全天', '上午', '下午'].map(function (x) {
+          return '<option' + (batch.halfType === x ? ' selected' : '') + '>' + x + '</option>';
+        }).join('') + '</select>';
+  } else if (rest) {
+    workExtra = '<div class="sheet-lab">休息类型</div><select id="batch-rest" class="sheet-input">'
+      + REST_TYPES.map(function (x) {
+          return '<option' + (batch.restType === x ? ' selected' : '') + '>' + x + '</option>';
+        }).join('') + '</select>';
+  }
+  openSheet(sheetHead('批量记工')
+    + '<div class="sh-body">'
+    + '<div class="sheet-lab">日期</div>'
+    + '<button class="sheet-input bp-field" data-act="batch-date-open"><span>'
+    +   esc(batch.date) + ' · ' + weekdayOf(batch.date) + '</span><span class="chev">›</span></button>'
+    + '<div class="sheet-lab">项目</div>'
+    + '<button class="sheet-input bp-field" data-act="batch-project-open"><span>'
+    +   esc((projById(batch.projectId) || {}).name || '选择项目')
+    +   (((projById(batch.projectId) || {}).type === 'team') ? '（班组）' : '')
+    + '</span><span class="chev">›</span></button>'
+    + '<div class="sheet-lab">类型</div><div class="opt-grid" style="grid-template-columns:repeat(2,1fr)">'
+    +   bopt('batch-kind', 'dian', '点工', batch.kind === 'dian')
+    +   bopt('batch-kind', 'bao', '包工', batch.kind === 'bao')
+    + '</div>'
+    + '<div class="sheet-lab" style="display:flex;justify-content:space-between;align-items:center">'
+    +   '<span id="batch-sel-count">选择工人（已选 ' + batch.selected.length + '/' + names.length + '）</span>'
+    +   '<span><button class="link-btn" data-act="batch-all" style="font-size:14.5px">全选</button>'
+    +   '<button class="link-btn" data-act="batch-invert" style="font-size:14.5px">反选</button></span></div>'
+    + searchBoxHtml('batch-search', batch.q)
+    + '<div id="batch-worker-list">' + batchWorkerListHtml() + '</div>'
+    + '<div class="sheet-lab">上班</div><div class="opt-grid">'
+    +   bopt('batch-work', 'one', '1个工', batch.workChoice === 'one')
+    +   bopt('batch-work', 'gong', '选工天', batch.workChoice === 'gong')
+    +   bopt('batch-work', 'hours', '选小时', batch.workChoice === 'hours')
+    +   bopt('batch-work', 'rest', '休息', rest)
+    +   bopt('batch-work', 'half', '上下午', batch.workChoice === 'half')
+    + '</div>' + workExtra
+    + '<div class="sheet-lab">加班</div><div class="opt-grid">'
+    +   bopt('batch-ot', 'none', '无加班', rest || batch.otChoice === 'none', rest)
+    +   bopt('batch-ot', 'hours', '选小时', !rest && batch.otChoice === 'hours', rest)
+    + '</div>'
+    + (!rest && batch.otChoice === 'hours'
+        ? '<div class="sheet-lab">每人加班小时</div>'
+          + '<input id="batch-otval" class="sheet-input" type="number" inputmode="decimal" placeholder="如 3" value="'
+          + esc(batch.otHoursVal) + '">' : '')
+    + '<div class="calc-line" style="margin-top:16px;border-radius:10px">'
+    +   (rest ? '给所选 ' + batch.selected.length + ' 人记休息（' + esc(batch.restType) + '），工钱 ¥0'
+        : '每人上班 ' + workFormulaText((projById(batch.projectId) || state.projects[0])[batch.kind], calc, batch.otChoice)
+          + '，每人 <b>¥' + fmtMoney(calc.amount) + '</b>，共 ' + batch.selected.length
+          + ' 人合计 <b>¥' + fmtMoney(round2(calc.amount * batch.selected.length)) + '</b>')
+    + '</div>'
+    + '</div>'
+    + '<div class="sh-foot"><button class="btn-primary" data-act="batch-save"'
+    + (batch.selected.length ? '' : ' disabled') + '>'
+    + (batch.selected.length ? '保存（' + batch.selected.length + ' 人）' : '先选工人') + '</button></div>');
+}
+function batchConflicts() {
+  return batch.selected.filter(function (name) {
+    return state.records.some(function (r) {
+      return r.date === batch.date && r.projectId === batch.projectId && (r.worker || '') === name
+        && (r.kind === 'dian' || r.kind === 'bao' || r.kind === 'rest');
+    });
+  });
+}
+function saveBatch(mode) { /* mode: 'skip' | 'overwrite' */
+  collectBatch();
+  var p = projById(batch.projectId);
+  if (!p) { toast('请选择项目'); return; }
+  if (!batch.date) { toast('请选择日期'); return; }
+  if (isFutureDate(batch.date, todayStr())) { showFutureDateSheet(batch.date, 'batch'); return; }
+  if (!batch.selected.length) { toast('至少选一个工人'); return; }
+  var calc = batchCalc();
+  if (batch.workChoice !== 'rest' && !(calc.gong > 0) && !(calc.otHours > 0)) {
+    toast(batch.workChoice === 'gong' ? '请填写每人个工数' : '请填写每人上班小时'); return;
+  }
+  if (batch.otChoice === 'hours' && batch.workChoice !== 'rest' && !(num(batch.otHoursVal) > 0)) {
+    toast('请填写每人加班小时'); return;
+  }
+  var conflicts = batchConflicts();
+  if (conflicts.length && !mode) {
+    openSheet(sheetHead('已有记录')
+      + '<div class="sh-body"><div style="font-size:15.5px;line-height:1.7;color:#444;padding:6px 2px">'
+      + esc(conflicts.join('、')) + ' 在 ' + batch.date + ' 已有记工记录（共 ' + conflicts.length
+      + ' 人）。跳过他们只记其他人，还是覆盖他们当天的旧记录？</div></div>'
+      + '<div class="sh-foot" style="display:flex;flex-direction:column;gap:10px">'
+      + '<button class="btn-primary" data-act="batch-confirm-skip">跳过已记的 ' + conflicts.length + ' 人</button>'
+      + '<button class="btn-outline" data-act="batch-confirm-overwrite">覆盖已记记录</button>'
+      + '<button class="btn-plain" data-act="batch-back">返回修改</button></div>');
+    return;
+  }
+  var skipped = 0, done = 0;
+  batch.selected.forEach(function (name) {
+    var has = conflicts.indexOf(name) >= 0;
+    if (has && mode === 'skip') { skipped++; return; }
+    if (has && mode === 'overwrite') {
+      state.records = state.records.filter(function (r) {
+        return !(r.date === batch.date && r.projectId === p.id && (r.worker || '') === name
+          && (r.kind === 'dian' || r.kind === 'bao' || r.kind === 'rest'));
+      });
+    }
+    ensureWorker(name, p);
+    var r = {
+      id: 'r' + Date.now() + Math.floor(Math.random() * 1000000) + done,
+      projectId: p.id, date: batch.date, worker: name, note: '', photo: '',
+      amount: calc.amount, createdAt: Date.now() + done
+    };
+    if (calc.rest) {
+      r.kind = 'rest'; r.fromKind = batch.kind; r.restType = batch.restType || '正常休息';
+      r.workGong = 0; r.workHours = 0; r.otHours = 0; r.amount = 0;
+    } else {
+      r.kind = batch.kind; r.workGong = calc.gong; r.workChoice = batch.workChoice;
+      r.halfType = batch.workChoice === 'half' ? batch.halfType : '';
+      r.workHours = batch.workChoice === 'hours' ? num(batch.workVal)
+        : round2(calc.gong * p[batch.kind].hours);
+      r.otChoice = batch.otChoice; r.otGong = calc.otGong;
+      r.otHours = calc.otHours; r.stdPrice = p[batch.kind].price;
+    }
+    state.records.push(r);
+    done++;
+  });
+  state.lastBatchProjectId = p.id;
+  state.lastProjectId = p.id;
+  save(); vibrate();
+  closeSheet(); render();
+  toast('已记 ' + done + ' 人' + (skipped ? '，跳过已记 ' + skipped + ' 人' : ''));
+}
+
+
+/* ---------- 批量选择器夜空星轨抽屉（v1.0.36 方案二） ----------
+   替换批量记工日期/项目、批量PDF项目/月份的系统原生弹窗：
+   日期=日历网格+昨天/今天/明天，项目=列表勾选，月份=年份切换+12月网格
+   （未来月份置灰）。抽屉盖在批量页上，返回/点遮罩先回批量页逐层退，
+   已勾工人与搜索词都保留（collect 后再开）。 */
 var batchPicker = null; /* {kind:'date'|'project'|'month', from:'batch'|'bpdf', viewY, viewM, selY, selM} */
 function bpReturn() {
   var from = batchPicker && batchPicker.from;
@@ -73,7 +323,7 @@ function renderBatchProjectPicker() {
       + '<span class="bp-proj-sub">' + esc(sub) + '</span></span>'
       + '<span class="bp-check">' + (on ? '✓' : '') + '</span></button>';
   }).join('');
-  openSheet(bpWrap(bpHead('选择项目', '批量记工 / 批量 PDF 通用')
+  openSheet(bpWrap(bpHead('选择项目', '批量记工 / 批量文档通用')
     + '<div class="bp-proj-list">' + items + '</div>'), 'bp-night');
 }
 function openBatchMonthPicker() {
@@ -91,7 +341,7 @@ function renderBatchMonthPicker() {
       + (future ? ' disabled' : '') + '>' + m + '月</button>';
   }
   var proj = projById(batchPdf.projectId);
-  openSheet(bpWrap(bpHead('批量生成 PDF · 选择月份', '项目：' + (proj ? proj.name : ''))
+  openSheet(bpWrap(bpHead('批量生成文档 · 选择月份', '项目：' + (proj ? proj.name : ''))
     + '<div class="bp-nav bp-year-nav">'
     + '<button class="bp-year-btn" data-act="bp-month-prev">‹ ' + (vy - 1) + '年</button>'
     + '<div class="bp-nav-title">' + vy + '年</div>'
@@ -101,21 +351,55 @@ function renderBatchMonthPicker() {
     + (vy === batchPicker.selY ? '' : ' disabled') + '>确定</button>'), 'bp-night');
 }
 
-/* ---------- 批量生成多人员工 PDF（v1.0.18，班组长模式） ---------- */
-var batchPdf = null, batchPdfGenerating = false;
-function openBatchPdfSheet() {
+/* ---------- 批量生成多人员工文档（v1.0.18 PDF；v1.0.57 安卓、
+   v1.0.58 双系统改「批量生成文档」，可选 PDF/Excel） ---------- */
+var batchPdf = null, batchPdfGenerating = false, batchSheetKind = null;
+function batchDocLabel() { return '批量生成文档'; }
+function batchFmtLabel() {
+  return batchPdf && batchPdf.format === 'excel' ? 'Excel' : 'PDF';
+}
+/* 先选格式（与主入口一致的大卡），再走原批量流程；返回逐层退回格式页 */
+function openBatchDocFormat() {
   var names = rosterNames();
   if (!names.length) { toast('先添加工人'); return; }
   if (!state.projects.length) { toast('先新建一个项目'); return; }
+  batchSheetKind = 'format';
+  openSheet(sheetHead('批量生成文档')
+    + '<div class="sh-body">'
+    + '<div class="ps-flow" style="margin:4px 2px 14px">选择生成格式，再选项目、月份和工人；Excel 可一人一份或合并一份</div>'
+    + '<button class="doc-fmt-card" data-act="bpdf-format" data-v="pdf">'
+    + '<span class="doc-fmt-ic pdf">PDF</span>'
+    + '<span class="doc-fmt-main"><span class="doc-fmt-name">生成 PDF 格式</span>'
+    + '<span class="doc-fmt-sub">整月一页，适合直接发微信查看</span></span>'
+    + '<span class="doc-fmt-arrow">›</span></button>'
+    + '<button class="doc-fmt-card" data-act="bpdf-format" data-v="excel">'
+    + '<span class="doc-fmt-ic xls">XLS</span>'
+    + '<span class="doc-fmt-main"><span class="doc-fmt-name">生成 Excel 格式</span>'
+    + '<span class="doc-fmt-sub">清爽蓝表格，可在电脑上编辑计算</span></span>'
+    + '<span class="doc-fmt-arrow">›</span></button>'
+    + '<div class="ps-note">两种格式都默认隐藏工资，批量页可切换显示</div>'
+    + '</div>');
+}
+function openBatchPdfSheet(format, keep) {
+  var names = rosterNames();
+  if (!names.length) { toast('先添加工人'); return; }
+  if (!state.projects.length) { toast('先新建一个项目'); return; }
+  if (!format) { openBatchDocFormat(); return; }
+  var fmt = format === 'excel' ? 'excel' : 'pdf';
+  if (keep && batchPdf) {
+    batchPdf.format = fmt; batchPdf.fromFormat = true;
+    renderBatchPdfSheet();
+    return;
+  }
   var now = new Date();
   var teamFirst = state.projects.filter(function (p) { return p.type === 'team'; })[0];
   batchPdf = {
+    format: fmt, fromFormat: true,
     projectId: (state.lastBatchProjectId && projById(state.lastBatchProjectId))
       ? state.lastBatchProjectId : (teamFirst ? teamFirst.id : defaultFormProjectId()),
     y: now.getFullYear(), m: now.getMonth() + 1,
     selected: [], q: '', /* 默认不勾选，用户自己勾（全选按钮保留） */
-    showWage: state.hideMoney ? false
-      : (typeof state.lastPdfShowWage === 'boolean' ? state.lastPdfShowWage : true)
+    showWage: false /* 默认隐藏工资，每次进入重置（与主入口一致） */
   };
   renderBatchPdfSheet();
 }
@@ -142,6 +426,7 @@ function batchPdfWorkerListHtml() {
   }).join('');
 }
 function renderBatchPdfSheet() {
+  batchSheetKind = 'batch';
   var names = rosterNames(), now = new Date();
   var range = monthRange(batchPdf.y, batchPdf.m);
   function wopt(v, label, sub, on) {
@@ -150,7 +435,7 @@ function renderBatchPdfSheet() {
       + '<span style="display:block;font-size:12.5px;font-weight:400;opacity:.75;margin-top:3px">'
       + sub + '</span></button>';
   }
-  openSheet(sheetHead('批量生成 PDF')
+  openSheet(sheetHead('批量生成文档（' + batchFmtLabel() + '）')
     + '<div class="sh-body">'
     + '<div class="sheet-lab">项目</div>'
     + '<button class="sheet-input bp-field" data-act="bpdf-project-open"><span>'
@@ -166,16 +451,75 @@ function renderBatchPdfSheet() {
     +   '<button class="link-btn" data-act="bpdf-invert" style="font-size:14.5px">反选</button></span></div>'
     + searchBoxHtml('bpdf-search', batchPdf.q)
     + '<div id="bpdf-worker-list">' + batchPdfWorkerListHtml() + '</div>'
+    + (batchPdf.format === 'excel'
+      ? '<div class="sheet-lab">生成方式</div><div class="opt-grid" style="grid-template-columns:repeat(2,1fr)">'
+        + '<button class="opt-btn' + (!batchPdf.mergeExcel ? ' on' : '') + '" data-act="bpdf-merge" data-v="single" style="min-height:56px">一人一份'
+        + '<span style="display:block;font-size:12.5px;font-weight:400;opacity:.75;margin-top:3px">勾几人生成几份</span></button>'
+        + '<button class="opt-btn' + (batchPdf.mergeExcel ? ' on' : '') + '" data-act="bpdf-merge" data-v="merge" style="min-height:56px">合并一份'
+        + '<span style="display:block;font-size:12.5px;font-weight:400;opacity:.75;margin-top:3px">每人一表+汇总表</span></button>'
+        + '</div>'
+      : '')
     + '<div class="sheet-lab">工资显示</div><div class="opt-grid" style="grid-template-columns:repeat(2,1fr)">'
     +   wopt('show', '显示工资', '含当日工资与合计', batchPdf.showWage)
     +   wopt('hide', '隐藏工资', '不含任何金额', !batchPdf.showWage)
     + '</div>'
-    + '<div class="gray" style="font-size:13.5px;margin:14px 2px 2px">每位工人一份独立 PDF，保存到下载文件夹并弹出分享；当月没记工的也会生成</div>'
+    + '<div class="gray" style="font-size:13.5px;margin:14px 2px 2px">'
+    + (batchPdf.format === 'excel' && batchPdf.mergeExcel
+      ? '合并为一个 Excel 工作簿：每位工人一个工作表，末尾汇总表；保存后弹出分享'
+      : '每位工人一份独立 ' + batchFmtLabel() + '，保存后弹出分享；当月没记工的也会生成')
+    + '</div>'
     + '</div>'
     + '<div class="sh-foot"><button class="btn-primary" data-act="bpdf-generate"'
     + (batchPdf.selected.length ? '' : ' disabled') + '>'
-    + (batchPdf.selected.length ? '生成 ' + batchPdf.selected.length + ' 份 PDF' : '先选工人')
+    + (!batchPdf.selected.length ? '先选工人'
+      : batchPdf.format === 'excel' && batchPdf.mergeExcel
+        ? '合并生成 1 份 Excel（' + batchPdf.selected.length + ' 人）'
+        : '生成 ' + batchPdf.selected.length + ' 份 ' + batchFmtLabel())
     + '</button></div>');
+}
+/* 批量 Excel 单份：与工人 PDF 同范围/同文件名（只换 .xlsx），清爽蓝单月一表 */
+function buildBatchExcelFile(showWage, projectId, name, y, m) {
+  var proj = projById(projectId);
+  var report = buildWorkerReportFor(showWage, projectId, name, y, m);
+  var bytes = buildXlsxWorkbook({
+    projLab: (proj ? proj.name : '项目') + ' · ' + name,
+    subtitle: report.subtitle, rangeLabel: y + '年' + m + '月',
+    showWage: showWage, showProject: false,
+    sections: [{ title: report.monthTitle, rows: report.rows, totals: report.totals }]
+  });
+  return { name: report.filename.replace(/\.pdf$/i, '.xlsx'), base64: bytesToBase64(bytes) };
+}
+/* 批量 Excel 合并一份：一个工作簿，每位工人一个工作表（表名=姓名，
+   非法字符/超长/重名由 xlsxSheetName 处理），末尾汇总表公式引用各表合计；
+   批量为单月选择，故按工人分表。文件名项目+月份不带姓名。 */
+function buildBatchMergedExcelFile(showWage, projectId, names, y, m) {
+  var proj = projById(projectId);
+  var projName = proj ? proj.name : '项目';
+  var monthLab = y + '年' + m + '月';
+  var subtitle = ['项目：' + projName, '月份：' + monthLab,
+    '生成日期：' + todayStr()].join('　·　');
+  var opt = {
+    projLab: projName + ' ' + monthLab, subtitle: subtitle,
+    rangeLabel: monthLab, showWage: showWage, showProject: false
+  };
+  var sections = names.map(function (name) {
+    var report = buildWorkerReportFor(showWage, projectId, name, y, m);
+    return { title: name, rows: report.rows, totals: report.totals };
+  });
+  var used = {};
+  var workerSheets = sections.map(function (sec) {
+    var ms = xlsxMonthSheet(opt, sec);
+    ms.name = xlsxSheetName(sec.title, used);
+    return ms;
+  });
+  var grand = xlsxGrandSheet({
+    projLab: projName, subtitle: subtitle, rangeLabel: monthLab,
+    showWage: showWage, firstColLabel: '工人', grandName: '汇总'
+  }, workerSheets, sections);
+  grand.name = xlsxSheetName(grand.name, used);
+  var bytes = assembleXlsxWorkbook(workerSheets.concat([grand]), opt);
+  return { name: sanitizeFilename(projName + '-' + monthLab) + '.xlsx',
+    base64: bytesToBase64(bytes) };
 }
 function generateBatchPdfs() {
   collectBatchPdf();
@@ -185,19 +529,34 @@ function generateBatchPdfs() {
   var proj = projById(batchPdf.projectId);
   if (!proj) { toast('请选择项目'); return; }
   var showWage = batchPdf.showWage, y = batchPdf.y, m = batchPdf.m, pid = batchPdf.projectId;
+  var format = batchPdf.format === 'excel' ? 'excel' : 'pdf';
+  var fmtLab = format === 'excel' ? 'Excel' : 'PDF';
   state.lastPdfShowWage = showWage;
   state.lastBatchProjectId = pid;
   save();
   batchPdfGenerating = true;
   closeSheet();
   var files = [], failures = [];
+  if (format === 'excel' && batchPdf.mergeExcel) {
+    toast('正在合并生成 Excel（' + list.length + ' 人）…');
+    setTimeout(function () {
+      try { files.push(buildBatchMergedExcelFile(showWage, pid, list, y, m)); }
+      catch (e) { failures.push('合并'); }
+      finish();
+    }, 30);
+    return;
+  }
   function step(i) {
     if (i >= list.length) { finish(); return; }
     toast('正在生成 ' + (i + 1) + '/' + list.length + '：' + list[i]);
     setTimeout(function () {
       try {
-        var report = buildWorkerReportFor(showWage, pid, list[i], y, m);
-        files.push({ name: report.filename, base64: bytesToBase64(generatePdfBytes(report)) });
+        if (format === 'excel') {
+          files.push(buildBatchExcelFile(showWage, pid, list[i], y, m));
+        } else {
+          var report = buildWorkerReportFor(showWage, pid, list[i], y, m);
+          files.push({ name: report.filename, base64: bytesToBase64(generatePdfBytes(report)) });
+        }
       } catch (e) { failures.push(list[i]); }
       step(i + 1);
     }, 30);
@@ -206,7 +565,9 @@ function generateBatchPdfs() {
     batchPdfGenerating = false;
     if (files.length) {
       try {
-        if (files.length === 1 && window.AndroidBridge && AndroidBridge.sharePdf) {
+        if (format === 'excel') {
+          shareExcelFiles(files); /* 一人一份多文件一次分享，存下载 */
+        } else if (files.length === 1 && window.AndroidBridge && AndroidBridge.sharePdf) {
           AndroidBridge.sharePdf(files[0].name, files[0].base64);
         } else if (window.AndroidBridge && AndroidBridge.sharePdfs) {
           AndroidBridge.sharePdfs(JSON.stringify(files));
@@ -227,8 +588,8 @@ function generateBatchPdfs() {
       } catch (e) { failures.push('分享'); }
     }
     toast(files.length
-      ? '已生成 ' + files.length + ' 份 PDF' + (failures.length ? '，失败：' + failures.join('、') : '')
-      : 'PDF 生成失败：' + failures.join('、'));
+      ? '已生成 ' + files.length + ' 份 ' + fmtLab + (failures.length ? '，失败：' + failures.join('、') : '')
+      : fmtLab + ' 生成失败：' + failures.join('、'));
   }
   step(0);
 }
@@ -268,16 +629,86 @@ function viewMine() {
 }
 
 /* ================= Sheet / 弹窗 ================= */
+var sheetExitToken = 0;
 function openSheet(html, cls) {
   if (!cls) batchPicker = null; /* 普通 sheet 打开即退出选择器层 */
-  var sh = $('#sheet'); sh.innerHTML = html;
+  sheetExitToken++; /* 取消未完的关闭动画，绝不残留遮罩/位移 */
+  var sh = $('#sheet');
+  if (sh.getAnimations) sh.getAnimations().forEach(function (a) { a.cancel(); });
+  sh.style.display = ''; sh.style.transform = ''; sh.style.opacity = ''; sh.style.pointerEvents = '';
+  sh.style.left = ''; sh.style.right = ''; sh.style.top = ''; sh.style.bottom = '';
+  sh.style.width = ''; sh.style.borderRadius = '';
+  sh.style.backgroundColor = ''; sh.style.backgroundImage = '';
+  sh.classList.remove('back-dragging');
+  var mask0 = $('#sheet-mask');
+  if (mask0.getAnimations) mask0.getAnimations().forEach(function (a) { a.cancel(); });
+  mask0.style.display = ''; mask0.style.opacity = ''; mask0.style.pointerEvents = '';
+  sh.innerHTML = html;
   sh.className = 'show' + (cls ? ' ' + cls : '');
   $('#sheet-mask').classList.add('show');
   if (window.AndroidBridge && AndroidBridge.setUpdateUiOpen) { try { AndroidBridge.setUpdateUiOpen(true); } catch (e) {} }
 }
 function closeSheet() {
-  batchPicker = null;
-  $('#sheet').className = ''; $('#sheet-mask').classList.remove('show');
+  batchPicker = null; batchSheetKind = null;
+  var sh = $('#sheet'), mask = $('#sheet-mask');
+  var wasShow = sh.classList.contains('show');
+  var fromX = backDrag && backDrag.kind === 'sheet' ? backDrag.dx : 0;
+  var isCard0 = sh.classList.contains('future-card');
+  var rect0 = wasShow ? sh.getBoundingClientRect() : null;
+  var bg0 = wasShow ? getComputedStyle(sh) : null;
+  sh.className = ''; mask.classList.remove('show');
+  if (wasShow && backAnimEnabled() && sh.animate) {
+    /* 弹窗关闭顺滑滑出：底部抽屉向下、居中卡淡出缩放、侧滑时向右续滑；
+       状态立即关闭，动画层不挡点击，完事彻底清理 */
+    var tok = ++sheetExitToken;
+    var isCard = isCard0;
+    sh.style.display = 'flex'; sh.style.pointerEvents = 'none';
+    if (bg0) {
+      sh.style.backgroundColor = bg0.backgroundColor;
+      sh.style.backgroundImage = bg0.backgroundImage;
+    }
+    if (isCard && rect0) {
+      sh.style.left = rect0.left + 'px'; sh.style.right = 'auto';
+      sh.style.top = rect0.top + 'px'; sh.style.bottom = 'auto';
+      sh.style.width = rect0.width + 'px'; sh.style.borderRadius = '28px';
+    }
+    mask.style.display = 'block'; mask.style.pointerEvents = 'none';
+    try {
+      var frames = fromX > 0
+        ? [{ transform: 'translateX(' + fromX + 'px)', opacity: 1 },
+           { transform: 'translateX(' + (sh.getBoundingClientRect().width + 28) + 'px)', opacity: 0.96 }]
+        : isCard
+          ? [{ transform: 'scale(1)', opacity: 1 },
+             { transform: 'scale(.94)', opacity: 0 }]
+          : [{ transform: 'translateY(0)', opacity: 1 },
+             { transform: 'translateY(105%)', opacity: 0.9 }];
+      var a = sh.animate(frames,
+        { duration: 230, easing: 'cubic-bezier(.32,.72,.24,1)', fill: 'forwards' });
+      if (mask.animate) {
+        mask.animate([{ opacity: mask.style.opacity || 1 }, { opacity: 0 }],
+          { duration: 230, easing: 'ease-out', fill: 'forwards' });
+      }
+      window.__lastPageAnim = { type: 'sheet-exit', at: Date.now() };
+      var doneSheet = function () {
+        if (tok !== sheetExitToken) return;
+        sh.style.display = ''; sh.style.transform = ''; sh.style.opacity = '';
+        sh.style.left = ''; sh.style.right = ''; sh.style.top = ''; sh.style.bottom = '';
+        sh.style.width = ''; sh.style.borderRadius = '';
+        sh.style.backgroundColor = ''; sh.style.backgroundImage = '';
+        sh.style.pointerEvents = ''; sh.classList.remove('back-dragging');
+        mask.style.display = ''; mask.style.opacity = ''; mask.style.pointerEvents = '';
+      };
+      a.onfinish = doneSheet; a.oncancel = doneSheet;
+      setTimeout(doneSheet, 360);
+    } catch (e) {
+      sh.style.display = ''; sh.style.transform = ''; sh.style.pointerEvents = '';
+      mask.style.display = ''; mask.style.opacity = ''; mask.style.pointerEvents = '';
+    }
+  } else {
+    sh.style.display = ''; sh.style.transform = ''; sh.style.opacity = '';
+    sh.style.pointerEvents = ''; sh.classList.remove('back-dragging');
+    mask.style.display = ''; mask.style.opacity = ''; mask.style.pointerEvents = '';
+  }
   if (window.AndroidBridge && AndroidBridge.setUpdateUiOpen) { try { AndroidBridge.setUpdateUiOpen(false); } catch (e) {} }
 }
 function sheetHead(title) {
@@ -426,204 +857,3 @@ function openForm(opts) {
         form.unitPrice = String(r.unitPrice || '');
       } else if (r.kind === 'rest') {
         form.kind = (r.fromKind === 'bao') ? 'bao' : 'dian';
-        form.workChoice = 'rest'; form.restType = r.restType || '正常休息';
-        form.otChoice = 'none';
-      } else {
-        /* 回显按钮组：新记录按存的 choice，旧记录按个工数推断（1个工/选工天），金额不丢 */
-        if (r.workChoice === 'hours') { form.workChoice = 'hours'; form.workHoursVal = String(r.workHours || ''); }
-        else if (r.workChoice === 'half') { form.workChoice = 'half'; form.halfType = r.halfType || '上午'; }
-        else if (r.workChoice === 'gong') { form.workChoice = 'gong'; form.workGongVal = String(r.workGong || ''); }
-        else if (num(r.workGong) === 1) form.workChoice = 'one';
-        else { form.workChoice = 'gong'; form.workGongVal = String(r.workGong || ''); }
-        if (r.otChoice === 'gong') { form.otChoice = 'gong'; form.otGongVal = String(r.otGong || ''); }
-        else if (num(r.otHours) > 0) { form.otChoice = 'hours'; form.otHoursVal = String(r.otHours); }
-        else form.otChoice = 'none';
-      }
-    }
-  }
-  if (state.role !== 'leader' && !form.editId) form.worker = ''; /* 工人身份新建只记本人，防预置工人泄漏 */
-  renderForm();
-}
-function formProject() { return projById(form.projectId) || state.projects[0]; }
-function collectForm() {
-  if (!form) return;
-  var g = function (id) { var el = document.getElementById(id); return el ? el.value : null; };
-  ['liangName', 'qty', 'unit', 'unitPrice', 'amount', 'note'].forEach(function (k) {
-    var v = g('f-' + k); if (v !== null) form[k] = v;
-  });
-}
-function formCalc() {
-  var p = formProject();
-  if (form.mode === 'jie') return { amount: round2(num(form.amount)) };
-  if (form.kind === 'liang') return { amount: liangAmount(form.qty, form.unitPrice) };
-  var std = p[form.kind];
-  var c = workCalc(std, {
-    choice: form.workChoice, gong: form.workGongVal, hours: form.workHoursVal, half: form.halfType,
-    otChoice: form.otChoice, otGong: form.otGongVal, otHours: form.otHoursVal
-  });
-  c.std = std;
-  return c;
-}
-function dateLabel(dates) {
-  if (dates.length === 1) {
-    var s = dates[0], p = s.split('-');
-    return p[0] + '年' + Number(p[1]) + '月' + Number(p[2]) + '日' + (s === todayStr() ? '·今天' : '');
-  }
-  return '已选 ' + dates.length + ' 天';
-}
-function renderForm() {
-  var p = formProject();
-  var isJie = form.mode === 'jie';
-  var calc = formCalc();
-  var head = '<div class="ov-head"><div class="ov-title-row">'
-    + '<button class="x-btn" data-act="close-overlay">×</button>'
-    + '<div class="ov-tabs">'
-    +   '<button data-act="form-mode" data-v="record" class="' + (!isJie ? 'on' : '') + '">记工</button>'
-    +   '<button data-act="form-mode" data-v="jie" class="' + (isJie ? 'on' : '') + '">记借支/结算</button>'
-    + '</div><div style="width:40px"></div></div></div>';
-  var common = '<div class="form-card">'
-    + '<button class="field" data-act="form-project"><span class="fl"><span class="ic">⬡</span>项目</span>'
-    +   '<span class="fv">' + esc(p.name) + '</span><span class="chev">›</span></button>'
-    + '<button class="field" data-act="form-date"><span class="fl"><span class="ic">◷</span>日期</span>'
-    +   '<span class="fv">' + dateLabel(form.dates) + '</span>'
-    +   '<span class="hint-r">' + (form.editId ? '' : '可多选') + ' ›</span></button>'
-    + ((state.role === 'leader' && (p.workers.length || rosterNames().length))
-      ? '<button class="field" data-act="form-worker"><span class="fl"><span class="ic">👤</span>工人</span>'
-        + '<span class="fv">' + esc(form.worker || '请选择工人（可选）') + '</span><span class="chev">›</span></button>'
-      : '')
-    + '</div>';
-  var body = '';
-  if (isJie) {
-    body = '<div class="kind-tabs">'
-      + '<button data-act="form-jiekind" data-v="jie" class="' + (form.jieKind === 'jie' ? 'on' : '') + '">借支</button>'
-      + '<button data-act="form-jiekind" data-v="jiesuan" class="' + (form.jieKind === 'jiesuan' ? 'on' : '') + '">结算</button></div>'
-      + '<div class="big-amount"><div class="lab">本次' + (form.jieKind === 'jie' ? '借支' : '结算') + '金额</div>'
-      + '<div class="in-row"><span class="yen">¥</span>'
-      + '<input id="f-amount" type="number" inputmode="decimal" placeholder="0.00" value="' + esc(form.amount) + '"></div></div>'
-      + '<div class="sec-lab">本次' + (form.jieKind === 'jie' ? '借支' : '结算') + '属于 (选填)</div>'
-      + '<div class="radio-grid">' + JIE_CATS.map(function (c) {
-          return '<button data-act="form-cat" data-v="' + c + '" class="' + (form.category === c ? 'on' : '') + '">'
-            + '<span class="dot"></span>' + c + '</button>';
-        }).join('') + '</div>';
-  } else {
-    body = '<div class="kind-tabs">'
-      + ['dian', 'bao', 'liang'].map(function (k) {
-          return '<button data-act="form-kind" data-v="' + k + '" class="' + (form.kind === k ? 'on' : '') + '">' + KIND_LABEL[k] + '</button>';
-        }).join('') + '</div>';
-    if (form.kind === 'liang') {
-      body += '<div class="form-card" style="margin-top:10px">'
-        + fieldInput('工量名称', 'f-liangName', form.liangName, '如：砌砖、绑钢筋', 'text')
-        + fieldInput('数量', 'f-qty', form.qty, '请输入数量', 'number')
-        + fieldInput('单位', 'f-unit', form.unit, '如：个、㎡、米、吨', 'text')
-        + fieldInput('单价(元)', 'f-unitPrice', form.unitPrice, '请输入单价', 'number')
-        + '</div>'
-        + '<div class="calc-line" id="calc-line">' + calcText(calc) + '</div>';
-    } else {
-      body += workOptHtml(p);
-    }
-  }
-  body += '<div class="form-card" style="margin-top:10px">'
-    + '<div class="field"><span class="fl"><span class="ic">▤</span>备注</span><span class="fv">'
-    + '<input id="f-note" type="text" placeholder="请输入" value="' + esc(form.note) + '"></span></div></div>'
-    + '<div class="form-card"><div class="sec-lab" style="padding-bottom:0"><span class="gray">▦</span> 照片</div>'
-    + '<div class="photo-box"><div class="photo-tip">律师提醒：记工时最好能拍摄工作照片</div>'
-    + '<div class="photo-row">'
-    + (form.photo
-        ? '<img class="photo-thumb" src="' + form.photo + '" alt="工作照片"><button class="photo-del" data-act="form-photo-del">删除照片</button>'
-        : '<button class="photo-add" data-act="form-photo"><span class="plus">+</span>添加图片<span class="badge">留证</span></button>')
-    + '</div></div></div>'
-    + (form.editId ? '<div style="padding:6px 16px 18px"><button class="link-btn danger" data-act="form-delete-record" style="font-size:15px">删除这条记录</button></div>' : '<div style="height:14px"></div>')
-    + '<input type="file" id="photo-file" class="hidden-file" accept="image/*">';
-  var foot = '<div class="ov-foot">'
-    + (form.editId ? '' : '<button class="btn-plain" data-act="form-save-again">保存 并再记一笔</button>')
-    + '<button class="btn-primary" data-act="form-save">保存</button></div>';
-  var ov = $('#overlay');
-  ov.innerHTML = head + '<div class="ov-body">' + common + body + '</div>' + foot;
-  ov.classList.add('show'); animateOverlayIfPending();
-  ui.overlay = 'form';
-  var pf = $('#photo-file');
-  if (pf) pf.addEventListener('change', onPhotoPick);
-}
-function fieldInput(label, id, value, placeholder, type) {
-  return '<div class="field"><span class="fl">' + label + '</span><span class="fv">'
-    + '<input id="' + id + '" type="' + type + '"' + (type === 'number' ? ' inputmode="decimal"' : '')
-    + ' placeholder="' + placeholder + '" value="' + esc(value) + '"></span></div>';
-}
-function calcText(calc) {
-  if (form.mode === 'jie') return '';
-  if (form.kind === 'liang')
-    return '金额 = ' + fmtNum(num(form.qty)) + ' ' + esc(form.unit || '') + ' × ' + fmtNum(num(form.unitPrice))
-      + ' 元 = <b>¥' + fmtMoney(calc.amount) + '</b>' + (form.dates.length > 1 ? '（每天各记一笔）' : '');
-  if (calc.rest) return '休息（' + esc(form.restType || '正常休息') + '），工钱 ¥0';
-  return '上班 ' + workFormulaText(calc.std, calc, form.otChoice)
-    + '，共 <b>¥' + fmtMoney(calc.amount) + '</b>' + (form.dates.length > 1 ? '（每天各记一笔）' : '');
-}
-function refreshCalc() {
-  collectForm();
-  var calc = formCalc();
-  var amt = $('#wage-amt');
-  if (amt) amt.textContent = calc.amount.toFixed(2);
-  var el = $('#calc-line');
-  if (el) el.innerHTML = calcText(calc);
-}
-/* 照片式按钮组：上班 [1个工][选工天][选小时][休息] / [上下午]；加班 [无加班][选工天][选小时] */
-function optBtn(act, v, label, on, disabled) {
-  return '<button class="opt-btn' + (on ? ' on' : '') + '" data-act="' + act + '" data-v="' + v + '"'
-    + (disabled ? ' disabled' : '') + '>' + label + '</button>';
-}
-function workOptHtml(p) {
-  var std = p[form.kind], calc = formCalc(), rest = form.workChoice === 'rest';
-  var gongLab = form.workChoice === 'gong' && form.workGongVal ? fmtNum(num(form.workGongVal)) + '个工' : '选工天 ✎';
-  var hoursLab = form.workChoice === 'hours' && form.workHoursVal ? num(form.workHoursVal).toFixed(1) + '小时' : '选小时 ↕';
-  var restLab = rest ? esc(form.restType || '休息') : '休息';
-  var halfLab = form.workChoice === 'half' && form.halfType ? esc(form.halfType) : '上下午 ↕';
-  var otGongLab = form.otChoice === 'gong' && form.otGongVal ? fmtNum(num(form.otGongVal)) + '个工' : '选工天 ✎';
-  var otHoursLab = form.otChoice === 'hours' && form.otHoursVal ? num(form.otHoursVal).toFixed(1) + '小时' : '选小时 ↕';
-  return '<div class="form-card" style="margin-top:10px">'
-    + '<div class="work-sec"><div class="sec-title">上班</div><div class="opt-grid">'
-    +   optBtn('form-work-choice', 'one', '1个工', form.workChoice === 'one')
-    +   optBtn('form-work-choice', 'gong', gongLab, form.workChoice === 'gong')
-    +   optBtn('form-work-choice', 'hours', hoursLab, form.workChoice === 'hours')
-    +   optBtn('form-work-choice', 'rest', restLab, rest)
-    +   optBtn('form-work-choice', 'half', halfLab, form.workChoice === 'half')
-    + '</div></div>'
-    + '<div class="work-sec"><div class="sec-title">加班</div><div class="opt-grid">'
-    +   optBtn('form-ot-choice', 'none', '无加班', rest || form.otChoice === 'none', rest)
-    +   optBtn('form-ot-choice', 'gong', otGongLab, !rest && form.otChoice === 'gong', rest)
-    +   optBtn('form-ot-choice', 'hours', otHoursLab, !rest && form.otChoice === 'hours', rest)
-    + '</div></div>'
-    + '<button class="wage-row" data-act="form-std"><span class="wage-l"><span class="yen-ic">¥</span>工钱'
-    +   '<b id="wage-amt">' + calc.amount.toFixed(2) + '</b></span>'
-    +   '<span class="wage-std">上班 ' + fmtNum(std.price) + '元/个工<br>加班 '
-    +   (std.otMode === 'hour' ? fmtNum(std.otHourPrice) + '元/小时' : fmtNum(std.otHours) + '小时/个工')
-    +   '</span><span class="chev">›</span></button>'
-    + '</div>'
-    + '<div class="calc-line" id="calc-line">' + calcText(calc) + '</div>';
-}
-/* 选工天 / 选小时 / 休息类型 / 上下午 sheet */
-var pickTarget = null; /* {kind:'gong'|'hours', target:'work'|'ot'} */
-function openGongSheet(target) {
-  collectForm();
-  pickTarget = { kind: 'gong', target: target };
-  var cur = target === 'ot' ? form.otGongVal : form.workGongVal;
-  var chips = [0.5, 1, 1.5, 2, 2.5, 3].map(function (v) {
-    return '<button class="pick-btn' + (num(cur) === v ? ' on' : '') + '" data-act="pick-chip" data-v="' + v + '">'
-      + fmtNum(v) + '个工</button>';
-  }).join('');
-  openSheet(sheetHead(target === 'ot' ? '请选择加班工天' : '请选择上班工天')
-    + '<div class="sh-body"><div class="pick-input"><input id="pick-input" type="number" inputmode="decimal"'
-    + ' placeholder="输入个工 ✎" value="' + esc(cur) + '"></div>'
-    + '<div class="pick-grid cols3">' + chips + '</div></div>'
-    + '<div class="sh-foot"><button class="btn-primary" data-act="pick-ok">确定</button></div>');
-}
-function openHoursSheet(target) {
-  collectForm();
-  pickTarget = { kind: 'hours', target: target };
-  var cur = target === 'ot' ? form.otHoursVal : form.workHoursVal;
-  var chips = '';
-  for (var v = 0.5; v <= 24.01; v += 0.5) {
-    var val = Math.round(v * 10) / 10;
-    chips += '<button class="pick-btn' + (num(cur) === val ? ' on' : '') + '" data-act="pick-chip" data-v="' + val + '">'
-      + val.toFixed(1) + '小时</button>';
-  }
-  openSheet(sheetHead(target === 'ot' ? '请选择加班时长' : '请选择上班时长')

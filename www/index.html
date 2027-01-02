@@ -374,6 +374,21 @@
   /* ===== 全屏浮层（记工/设置/流水等） ===== */
   #overlay { position: fixed; inset: 0; width: min(calc(100% - var(--safe-left) - var(--safe-right)), var(--content-w)); margin: 0 auto; background: #f5f6f8; z-index: 20; display: none; flex-direction: column; }
   #overlay.show { display: flex; }
+  /* v1.0.58 双系统返回动画：左边缘跟手侧滑时上一页在下方露出（视差+阴影），
+     出场页克隆层滑出；类名由 JS 添加，双系统一致 */
+  body.back-anim #overlay, body.back-anim #page { touch-action: pan-y; }
+  body.back-anim .tbl-chips { touch-action: pan-x pan-y; }
+  #back-underlay { position: fixed; inset: 0; width: min(calc(100% - var(--safe-left) - var(--safe-right)), var(--content-w));
+    margin: 0 auto; z-index: 19; overflow: hidden; background: #f5f6f8; pointer-events: none; }
+  #back-underlay.tab-under { z-index: 1; }
+  html[data-appearance="dark"] #back-underlay { background: #121417; }
+  #back-underlay .back-under-inner { height: 100%; will-change: transform; }
+  #back-underlay .back-under-ov { height: 100%; display: flex; flex-direction: column; background: #f5f6f8; }
+  html[data-appearance="dark"] #back-underlay .back-under-ov { background: #121417; }
+  #overlay.back-dragging, #page.back-dragging { box-shadow: -20px 0 38px rgba(15,25,45,.28); will-change: transform; }
+  #page.back-dragging { position: relative; z-index: 2; }
+  .back-exit-clone { pointer-events: none !important; overflow: hidden !important;
+    box-shadow: -20px 0 38px rgba(15,25,45,.28); will-change: transform, opacity; }
   #overlay .ov-head { background: #fff; padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 14px) 0 calc(var(--safe-left) + 14px); }
   #overlay .ov-title-row { display: flex; align-items: center; min-height: 48px; }
   #overlay .ov-body { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch;
@@ -546,6 +561,24 @@
   html[data-appearance="dark"] .ps-range { color: #c7cdd6; }
   html[data-appearance="dark"] .ps-range b { color: var(--primary-light); }
   html[data-appearance="dark"] .ps-flow, html[data-appearance="dark"] .ps-note { color: #8b94a1; }
+  /* 生成文档格式选择二级页（v1.0.56 仅安卓）：两张大卡，触控面积大 */
+  .doc-fmt-card { display: flex; align-items: center; gap: 14px; width: 100%;
+    background: #fff; border: 2px solid #1b1b1d; border-radius: 16px;
+    box-shadow: 4px 5px 0 rgba(27,27,29,.9); padding: 18px 16px; margin: 0 0 16px;
+    text-align: left; color: #1b1b1d; min-height: 88px; }
+  .doc-fmt-card:active { transform: translate(2px, 2px); box-shadow: 2px 3px 0 rgba(27,27,29,.9); }
+  .doc-fmt-ic { flex: none; width: 56px; height: 56px; border-radius: 14px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 15px; font-weight: 800; letter-spacing: .5px; color: #fff; }
+  .doc-fmt-ic.pdf { background: linear-gradient(135deg, #e5484d, #c62f35); }
+  .doc-fmt-ic.xls { background: linear-gradient(135deg, #1b6ef3, #0f4fb8); }
+  .doc-fmt-main { flex: 1; min-width: 0; }
+  .doc-fmt-name { display: block; font-size: 18px; font-weight: 800; }
+  .doc-fmt-sub { display: block; font-size: 13.5px; color: #68707d; margin-top: 5px; line-height: 1.45; }
+  .doc-fmt-arrow { flex: none; font-size: 26px; color: #98a2b1; }
+  html[data-appearance="dark"] .doc-fmt-card { background: #1e2126; color: #f2f4f8;
+    border-color: #454c55; box-shadow: 4px 5px 0 rgba(0,0,0,.65); }
+  html[data-appearance="dark"] .doc-fmt-sub { color: #9aa3ad; }
 
   /* 项目卡片上部（点开记工表格） */
   .proj-head-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -1451,6 +1484,7 @@
     .cal-day .lunar { font-size: 10.5px; line-height: 1.1; }
     .cal-day .mark { min-height: 11px; font-size: 10px; line-height: 1.1; }
   }
+
 </style>
 </head>
 <body>

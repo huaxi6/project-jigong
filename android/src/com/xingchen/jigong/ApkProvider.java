@@ -11,7 +11,8 @@ import java.util.List;
 
 /** Serves files from cacheDir to other apps with a read grant:
  *  content://.../<name>.apk      -> cacheDir/updates (update installer)
- *  content://.../pdf/<name>.pdf  -> cacheDir/pdf (PDF 工资表分享) */
+ *  content://.../pdf/<name>.pdf  -> cacheDir/pdf (PDF 工资表分享)
+ *  content://.../excel/<name>.xlsx -> cacheDir/excel (Excel 记工表分享) */
 public class ApkProvider extends ContentProvider {
     @Override public boolean onCreate() { return true; }
 
@@ -21,6 +22,9 @@ public class ApkProvider extends ContentProvider {
         String name;
         if (seg.size() == 2 && "pdf".equals(seg.get(0))) {
             dirName = "pdf";
+            name = seg.get(1);
+        } else if (seg.size() == 2 && "excel".equals(seg.get(0))) {
+            dirName = "excel";
             name = seg.get(1);
         } else if (seg.size() == 1) {
             name = seg.get(0);
@@ -43,6 +47,8 @@ public class ApkProvider extends ContentProvider {
     @Override public String getType(Uri uri) {
         List<String> seg = uri.getPathSegments();
         if (seg.size() == 2 && "pdf".equals(seg.get(0))) return "application/pdf";
+        if (seg.size() == 2 && "excel".equals(seg.get(0)))
+            return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
         return "application/vnd.android.package-archive";
     }
     @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }

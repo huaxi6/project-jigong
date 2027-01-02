@@ -3,7 +3,9 @@ import WebKit
 import UniformTypeIdentifiers
 
 /// 项目记工 iOS 壳：WKWebView 加载打包的 www，并提供与安卓同名的
-/// window.AndroidBridge JS 桥（PDF 分享/保存、自动备份、选备份位置、版本、打开链接）。
+/// window.AndroidBridge JS 桥（PDF/Excel 分享保存、自动备份、版本、打开链接）。
+/// 备份只用默认本机 Documents；自定义备份位置代码仅为兼容旧书签读取保留，
+/// 界面不再提供选择入口（v1.0.28 起用户决定）。
 /// 同步返回的方法（getVersion/readAutoBackup 等）走 prompt() 通道，
 /// 异步方法走 webkit.messageHandlers.bridge。
 class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
@@ -32,6 +34,8 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        // 单页应用无网页历史：关闭原生前进/后退手势，左边缘侧滑返回由
+        // 页内 pointer 事件接管（跟手/弹回/分层），避免与系统手势抢夺。
         webView.allowsBackForwardNavigationGestures = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         view.addSubview(webView)
@@ -62,6 +66,8 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         getVersion: function () { return sync('getVersion'); },
         sharePdf: function (name, b64) { post('sharePdf', [name, b64]); },
         sharePdfs: function (json) { post('sharePdfs', [json]); },
+        shareExcel: function (name, b64) { post('shareExcel', [name, b64]); },
+        shareExcels: function (json) { post('shareExcels', [json]); },
         saveFile: function (name, text) { post('saveFile', [name, text]); },
         autoBackup: function (name, text) { post('autoBackup', [name, text]); },
         autoBackupToDir: function (uri, name, text) { post('autoBackupToDir', [uri, name, text]); },
@@ -127,19 +133,13 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         DispatchQueue.main.async {
             switch method {
             case "sharePdf":
-                if let url = self.writeTempFile(name: s(0), base64: s(1)) { self.share(urls: [url]) }
+                self.shareDocs([(name: s(0), base64: s(1))], kind: .pdf)
             case "sharePdfs":
-                var urls: [URL] = []
-                if let data = s(0).data(using: .utf8),
-                   let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-                    for item in arr {
-                        if let url = self.writeTempFile(name: item["name"] as? String ?? "记工.pdf",
-                                                        base64: item["base64"] as? String ?? "") {
-                            urls.append(url)
-                        }
-                    }
-                }
-                if !urls.isEmpty { self.share(urls: urls) }
+                self.shareDocs(self.parseDocList(s(0), fallbackName: "记工.pdf"), kind: .pdf)
+            case "shareExcel":
+                self.shareDocs([(name: s(0), base64: s(1))], kind: .excel)
+            case "shareExcels":
+                self.shareDocs(self.parseDocList(s(0), fallbackName: "记工.xlsx"), kind: .excel)
             case "saveFile":
                 // 导出备份：存 Documents 并弹分享面板（可存到「文件」/发微信）
                 if let url = self.writeDocumentsFile(name: s(0), text: s(1)) { self.share(urls: [url]) }
@@ -180,20 +180,99 @@ class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
         } catch { return nil }
     }
 
-    private func writeTempFile(name: String, base64: String) -> URL? {
-        guard let data = Data(base64Encoded: base64) else { return nil }
-        // PDF 同时存一份到 Documents/PDF，便于在「文件」里找回
-        let pdfDir = documentsDir.appendingPathComponent("PDF", isDirectory: true)
-        try? FileManager.default.createDirectory(at: pdfDir, withIntermediateDirectories: true)
-        let url = pdfDir.appendingPathComponent(name.isEmpty ? "记工.pdf" : name)
-        do { try data.write(to: url); return url } catch { return nil }
+    private enum DocKind { case pdf, excel
+        var folder: String { self == .pdf ? "PDF" : "Excel" }
+        var label: String { self == .pdf ? "PDF" : "Excel" }
+        var ext: String { self == .pdf ? "pdf" : "xlsx" }
+        var fallbackName: String { self == .pdf ? "记工.pdf" : "记工.xlsx" }
+    }
+
+    private func parseDocList(_ json: String, fallbackName: String) -> [(name: String, base64: String)] {
+        guard let data = json.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        return arr.map { (name: $0["name"] as? String ?? fallbackName,
+                          base64: $0["base64"] as? String ?? "") }
+    }
+
+    /// 保存并分享文档（单份/多份共用）：逐份校验文件头后存
+    /// Documents/PDF 或 Documents/Excel（可在「文件」里找回），再弹
+    /// 系统分享面板。xlsx 的 UTType 由扩展名解析为
+    /// org.openxmlformats.spreadsheetml.sheet，WPS/微信可直接打开。
+    /// 任一份失败都明确提示，不假报成功；全失败不弹分享面板。
+    private func shareDocs(_ docs: [(name: String, base64: String)], kind: DocKind) {
+        var urls: [URL] = []
+        var failed: [String] = []
+        for doc in docs {
+            if let url = writeDocFile(name: doc.name, base64: doc.base64, kind: kind) {
+                urls.append(url)
+            } else {
+                failed.append(doc.name.isEmpty ? kind.fallbackName : doc.name)
+            }
+        }
+        if urls.isEmpty {
+            let msg = kind.label + " 生成失败，请重试"
+                + (failed.isEmpty ? "" : "（" + failed.joined(separator: "、") + "）")
+            reportNativeToast(msg)
+            showPickAlert(title: kind.label + " 生成失败", message: msg)
+            return
+        }
+        if !failed.isEmpty {
+            reportNativeToast("已生成 \(urls.count) 份 " + kind.label
+                + "，失败 " + failed.count + " 份：" + failed.joined(separator: "、"))
+        } else {
+            reportNativeToast(urls.count == 1
+                ? kind.label + " 已保存到本机 Documents/" + kind.folder + "："
+                    + urls[0].lastPathComponent
+                : "已保存 \(urls.count) 份 " + kind.label + " 到本机 Documents/" + kind.folder)
+        }
+        share(urls: urls)
+    }
+
+    private func reportNativeToast(_ msg: String) {
+        let js = "window.__nativeToast && window.__nativeToast(\(jsString(msg)))"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func safeDocName(_ name: String, kind: DocKind) -> String {
+        var safe = name.components(separatedBy: CharacterSet(charactersIn: "\\/:*?\"<>|"))
+            .joined().trimmingCharacters(in: .whitespaces)
+        if safe.isEmpty { safe = kind.fallbackName }
+        if !safe.lowercased().hasSuffix("." + kind.ext) { safe += "." + kind.ext }
+        return safe
+    }
+
+    private func writeDocFile(name: String, base64: String, kind: DocKind) -> URL? {
+        guard let data = Data(base64Encoded: base64), data.count >= 4 else { return nil }
+        // 文件头校验与安卓一致：PDF 为 %PDF，xlsx 为 ZIP 的 PK 头，
+        // 坏数据不当成文档分享出去。
+        let head = [UInt8](data.prefix(4))
+        let valid = kind == .pdf
+            ? head == [0x25, 0x50, 0x44, 0x46]
+            : head[0] == 0x50 && head[1] == 0x4B
+        guard valid else { return nil }
+        if kind == .excel {
+            // 确认系统能识别 xlsx 类型（UTType），识别不了也照常存文件分享，
+            // 分享面板按扩展名仍可被 WPS/微信接住，不因此阻断。
+            _ = UTType(filenameExtension: "xlsx")
+        }
+        let dir = documentsDir.appendingPathComponent(kind.folder, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent(safeDocName(name, kind: kind))
+            try data.write(to: url, options: [.atomic])
+            return url
+        } catch { return nil }
     }
 
     private func share(urls: [URL]) {
         let vc = UIActivityViewController(activityItems: urls, applicationActivities: nil)
         vc.popoverPresentationController?.sourceView = view
         vc.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 60, width: 1, height: 1)
-        present(vc, animated: true)
+        var top: UIViewController = self
+        while let presented = top.presentedViewController { top = presented }
+        top.present(vc, animated: true)
     }
 
     private func readDocumentsBackup() -> String {

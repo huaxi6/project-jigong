@@ -1,180 +1,103 @@
-  await page.waitForTimeout(300);
-  await page.click('[data-act="backup-dir-pick"]');
-  await page.waitForTimeout(2600); /* 选完 save 触发防抖自动备份覆写所选文件 */
-  const fileCap = await page.evaluate(() => window.__fileCapture && {
-    uri: window.__fileCapture.uri, name: window.__fileCapture.name,
-    inState: JSON.parse(window.__fileCapture.text).backupFileUri,
-    page: document.querySelector('#overlay').textContent
-  });
-  ok(fileCap && fileCap.uri === 'content://doc/backup-file'
-    && fileCap.name === '记工自动备份.json'
-    && fileCap.inState === 'content://doc/backup-file',
-    '选保存位置后自动备份覆写所选文件且 URI 进备份数据');
-  ok(fileCap.page.includes('备份位置') && fileCap.page.includes('上次备份')
-    && fileCap.page.includes('记工自动备份.json'),
-    '状态行显示实际写入位置为所选备份文件');
-  /* 恢复优先读自定义备份文件 */
-  await page.click('[data-act="restore-auto-backup"]');
-  await page.waitForTimeout(350);
-  ok((await text('#sheet')).includes('「记工自动备份.json」自动备份'),
-    '恢复确认注明来源为自定义备份文件');
-  await page.click('[data-act="confirm-ok"]');
-  await page.waitForTimeout(500);
-  ok((await text('#page')).includes('文件恢复'), '从自定义备份文件恢复成功');
-  /* 自定义文件失效：写入回退下载文件夹并提示重新选择 */
-  await page.evaluate(() => {
-    window.AndroidBridge.autoBackupToFile = (uri, name, text) => setTimeout(
-      () => window.__autoBackupResult(true, '下载文件夹', true), 30);
-    window.AndroidBridge.readAutoBackupFromFile = () => '';
-  });
-  await page.click('[data-act="auto-backup-now"]');
-  await page.waitForTimeout(500);
-  const failTxt = await text('#overlay');
-  ok(failTxt.includes('下载文件夹') && failTxt.includes('自定义位置失效') && failTxt.includes('重新选择备份文件夹'),
-    '自定义备份文件失效时回退下载文件夹且状态提示重新选择');
-  await page.click('[data-act="restore-auto-backup"]');
-  await page.waitForTimeout(350);
-  const fbSheet = await text('#sheet');
-  ok(fbSheet.includes('自定义位置失效') && fbSheet.includes('下载文件夹'),
-    '恢复回退下载文件夹时明确提示');
-  await page.click('[data-act="confirm-ok"]');
-  await page.waitForTimeout(500);
-  ok((await text('#page')).includes('下载回退'), '回退下载文件夹恢复成功');
-  /* 旧版文件夹 URI 兼容：只有 backupDirUri 时仍写/读旧文件夹 */
-  await page.evaluate(() => {
-    const s = JSON.parse(localStorage.getItem('jigong_v1'));
-    s.backupFileUri = ''; s.backupFileName = '';
-    s.backupDirUri = 'content://tree/test-dir'; s.backupDirName = '记工备份';
-    localStorage.setItem('jigong_v1', JSON.stringify(s));
-    localStorage.setItem('jigong_v1_bak', JSON.stringify(s));
-  });
-  await page.reload();
-  await page.waitForTimeout(500);
-  await installFakeBridge();
-  await page.click('[data-act="tab"][data-tab="mine"]');
-  await page.waitForTimeout(300);
-  await openBackupSettings();
-  ok((await text('#overlay')).includes('记工备份 / 记工自动备份.json'),
-    '旧文件夹位置显示兼容');
-  await page.click('[data-act="auto-backup-now"]');
-  await page.waitForTimeout(500);
-  const dirCap = await page.evaluate(() => window.__dirCapture && window.__dirCapture.uri);
-  ok(dirCap === 'content://tree/test-dir', '旧文件夹 URI 仍可自动备份写入');
-  await page.click('[data-act="restore-auto-backup"]');
-  await page.waitForTimeout(350);
-  ok((await text('#sheet')).includes('记工备份 / 记工自动备份.json'),
-    '旧文件夹恢复来源兼容');
-  await page.click('[data-act="confirm-ok"]');
-  await page.waitForTimeout(500);
-  ok((await text('#page')).includes('旧文件夹恢复'), '从旧文件夹恢复成功');
-  /* 恢复默认下载文件夹 */
-  await page.click('[data-act="backup-dir-open"]');
-  await page.waitForTimeout(300);
-  await page.click('[data-act="backup-dir-default"]');
-  await page.waitForTimeout(400);
-  const defState = await page.evaluate(() => {
-    const s = JSON.parse(localStorage.getItem('jigong_v1'));
-    return { fileUri: s.backupFileUri, dirUri: s.backupDirUri, dirPath: s.backupDirPath,
-      page: document.querySelector('#overlay').textContent };
-  });
-  ok(defState.fileUri === '' && defState.dirUri === '' && defState.dirPath === ''
-    && defState.page.includes('下载文件夹 / 记工自动备份.json'),
-    '可恢复默认下载文件夹');
-
-  /* ===== v1.0.28 iOS 删除自定义备份位置：只保留默认本机 Documents =====
-     独立页面以 iOS 桥在 documentStart 注入（同真机 WKUserScript），
-     预置旧自定义位置+失效标记，启动应自动清理。 */
-  const iosPage = await browser.newPage({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2 });
-  iosPage.on('pageerror', e => errors.push('ios: ' + String(e)));
-  await iosPage.route('https://api.github.com/**', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: '{"tag_name":"v0.0.1","assets":[]}' }));
-  await iosPage.addInitScript(() => {
-    const std = price => ({ hours: 8, price, otHours: 6, otMode: 'gong', otHourPrice: Math.round(price / 6 * 100) / 100 });
-    const seed = {
-      role: 'worker', nickname: '苹果工友', sort: 'created', hideMoney: false, theme: 'blue',
-      calProjectId: '', lastProjectId: '', lastBatchProjectId: '', lastPdfShowWage: null,
-      backupDirUri: 'b64-ios-dir', backupDirName: '记工备份',
-      backupFileUri: 'b64-ios-file', backupFileName: '记工备份 / 记工自动备份.json',
-      backupDirPath: '/old/path', teamWorkers: [],
-      projects: [{ id: 'ip1', name: '未命名', type: 'personal', createdAt: 1, workers: [], dian: std(500), bao: std(260) }],
-      records: []
-    };
-    try {
-      if (!localStorage.getItem('jigong_v1')) {
-        localStorage.setItem('jigong_v1', JSON.stringify(seed));
-        localStorage.setItem('jigong_v1_bak', JSON.stringify(seed));
-        localStorage.setItem('jigong_v1_meta', JSON.stringify({
-          lastAutoBackupAt: Date.now(), lastAutoBackupOk: true,
-          lastAutoBackupPlace: '记工备份 / 记工自动备份.json',
-          lastAutoBackupDirFailed: true, lastAutoBackupFailReason: '系统拒绝访问所选位置' }));
-      }
-    } catch (e) {}
-    window.__iosCalls = [];
-    window.AndroidBridge = {
-      isIOS: true, getVersion: () => '1.0.35', getUpdateSource: () => '', setUpdateUiOpen: () => {},
-      autoBackup: (name, text) => { window.__iosCalls.push('autoBackup');
-        window.__iosDefaultText = text;
-        setTimeout(() => window.__autoBackupResult(true, '本机 Documents', false), 20); },
-      autoBackupToDir: () => window.__iosCalls.push('toDir'),
-      autoBackupToFile: () => window.__iosCalls.push('toFile'),
-      autoBackupToPath: () => window.__iosCalls.push('toPath'),
-      readAutoBackup: () => { window.__iosCalls.push('readDefault');
-        const st = JSON.parse(localStorage.getItem('jigong_v1')); st.nickname = '默认恢复';
-        return JSON.stringify(st); },
-      readAutoBackupFromDir: () => { window.__iosCalls.push('readDir'); return ''; },
-      readAutoBackupFromFile: () => { window.__iosCalls.push('readFile'); return ''; }
-    };
-  });
-  await iosPage.goto(URL);
-  await iosPage.waitForTimeout(600);
-  await iosPage.click('[data-act="tab"][data-tab="mine"]');
-  await iosPage.waitForTimeout(300);
-  const iosMine = (await iosPage.textContent('#page')) || '';
-  const iosState = await iosPage.evaluate(() => {
-    const st = JSON.parse(localStorage.getItem('jigong_v1'));
-    const meta = JSON.parse(localStorage.getItem('jigong_v1_meta') || '{}');
-    return { dirUri: st.backupDirUri, fileUri: st.backupFileUri, dirPath: st.backupDirPath,
-      failed: meta.lastAutoBackupDirFailed, reason: meta.lastAutoBackupFailReason,
-      hasEntry: !!document.querySelector('[data-act="backup-settings-open"]') };
-  });
-  ok(iosState.hasEntry && iosMine.includes('备份设置') && iosMine.includes('上次自动备份'), 'iOS我的页备份设置入口显示上次自动备份');
-  await openBackupSettings(iosPage);
-  ok(await iosPage.evaluate(() => !!document.querySelector('#overlay [data-act="backup-dir-open"]')), 'iOS备份设置页保留备份位置入口');
-  await iosPage.click('[data-act="backup-dir-open"]');
-  await iosPage.waitForTimeout(300);
-  const iosSheet = (await iosPage.textContent('#sheet')) || '';
-  ok(iosSheet.includes('使用默认本机 Documents') && iosSheet.includes('✓')
-    && iosSheet.includes('自动备份固定存本机 Documents')
-    && !iosSheet.includes('选择保存位置') && !iosSheet.includes('选择备份文件夹'),
-    'iOS备份位置弹窗只剩默认项打勾');
-  await iosPage.screenshot({ path: path.join(DIR, 'screenshot-55-ios-backup-default-sheet.png') });
-  console.log('截图 55-ios-backup-default-sheet');
-  await iosPage.click('[data-act="backup-dir-default"]');
-  await iosPage.waitForTimeout(300);
-  const iosBkTxt = (await iosPage.textContent('#overlay')) || '';
-  ok(iosBkTxt.includes('自动备份') && iosBkTxt.includes('本机 Documents')
-    && !iosBkTxt.includes('自定义位置失效') && !iosBkTxt.includes('记工备份 /'),
-    'iOS备份设置页只显示本机Documents无失效提示');
-  ok(iosState.dirUri === '' && iosState.fileUri === '' && iosState.dirPath === ''
-    && iosState.failed === false && !iosState.reason,
-    'iOS启动清掉旧自定义位置与失效标记');
-  ok(iosMine.includes('v1.0.35'), 'iOS我的页版本1.0.35');
-  await iosPage.screenshot({ path: path.join(DIR, 'screenshot-55-ios-mine-default-backup.png') });
-  await iosPage.click('[data-act="auto-backup-now"]');
-  await iosPage.waitForTimeout(500);
-  const iosCalls1 = await iosPage.evaluate(() => window.__iosCalls);
-  ok(iosCalls1.includes('autoBackup') && !iosCalls1.includes('toDir')
-    && !iosCalls1.includes('toFile') && !iosCalls1.includes('toPath'),
-    'iOS自动备份只写默认Documents不走自定义位置');
-  await iosPage.click('[data-act="restore-auto-backup"]');
+  ok(!!iosDoc && iosDoc.kind === 'excel' && /\.xlsx$/.test(iosDoc.name)
+    && Buffer.from(iosDoc.b64, 'base64').subarray(0, 2).toString() === 'PK',
+    'iOS生成Excel经原生桥分享真xlsx: ' + (iosDoc && iosDoc.name));
+  const iosDocText = Buffer.from(iosDoc.b64, 'base64').toString('utf8');
+  ok(!iosDocText.includes('金额（元）') && !iosDocText.includes('¥')
+    && !iosDocText.includes('张师傅') && !iosDocText.includes('班组备注')
+    && iosDocText.includes('本人备注') && iosDocText.includes('FF1B6EF3'),
+    'iOS隐藏版Excel无金额且工人身份隔离（无班组姓名）清爽蓝');
+  fs.writeFileSync(path.join(DIR, '样例-iOS-' + iosDoc.name), Buffer.from(iosDoc.b64, 'base64'));
+  ok(!(await iosPage.evaluate(() => document.getElementById('overlay').classList.contains('show'))),
+    'iOS Excel生成后回日历');
+  /* 返回按钮滑出克隆 + 分层：选月份→格式页→日历 */
+  await iosPage.click('[data-act="share-month"]');
   await iosPage.waitForTimeout(350);
-  const iosRestoreSheet = (await iosPage.textContent('#sheet')) || '';
-  ok(iosRestoreSheet.includes('本机 Documents') && !iosRestoreSheet.includes('自定义位置失效'),
-    'iOS恢复来源为默认本机Documents');
-  await iosPage.click('[data-act="confirm-ok"]');
+  await iosPage.click('[data-act="doc-format"][data-v="pdf"]');
+  await iosPage.waitForTimeout(350);
+  const iosBack = await iosPage.evaluate(() => {
+    const r = window.handleBack();
+    return { r, mid: document.getElementById('overlay').textContent,
+      clones: document.querySelectorAll('.back-exit-clone').length };
+  });
+  ok(iosBack.r && iosBack.mid.includes('生成 Excel 格式') && iosBack.clones === 1,
+    'iOS返回按钮滑出克隆且退回格式页: ' + JSON.stringify({ r: iosBack.r, clones: iosBack.clones }));
+  await iosPage.waitForTimeout(550);
+  await iosPage.evaluate(() => window.handleBack());
+  await iosPage.waitForTimeout(550);
+  ok(!(await iosPage.evaluate(() => document.getElementById('overlay').classList.contains('show')))
+    && await iosPage.evaluate(() => document.querySelectorAll('.back-exit-clone').length === 0),
+    'iOS格式页返回退回日历无残留');
+  await iosPage.click('[data-act="tab"][data-tab="stats"]');
+  await iosPage.waitForTimeout(350);
+  const iosStatsTxt = (await iosPage.textContent('#page')) || '';
+  ok(iosStatsTxt.includes('生成文档') && !iosStatsTxt.includes('导出 PDF'), 'iOS统计改生成文档');
+  /* v1.0.58 iOS 班组长批量生成文档：格式选择/Excel合并一份/默认不勾选 */
+  await iosPage.evaluate(() => {
+    const st = JSON.parse(localStorage.getItem('jigong_v1'));
+    st.role = 'leader';
+    st.teamWorkers = [{ name: '张师傅', note: '' }, { name: '刘洋', note: '' }];
+    if (st.projects[0]) { st.projects[0].type = 'team'; st.projects[0].workers = ['张师傅', '刘洋']; }
+    localStorage.setItem('jigong_v1', JSON.stringify(st));
+    localStorage.setItem('jigong_v1_bak', JSON.stringify(st));
+  });
+  await iosPage.reload();
+  await iosPage.waitForTimeout(2100);
+  await iosPage.click('[data-act="tab"][data-tab="projects"]');
   await iosPage.waitForTimeout(500);
-  ok(((await iosPage.textContent('#page')) || '').includes('默认恢复'),
-    'iOS从默认自动备份恢复成功');
+  let iosTeamTxt = (await iosPage.textContent('#page')) || '';
+  if (!iosTeamTxt.includes('批量生成')) {
+    await iosPage.click('[data-act="tab"][data-tab="projects"]');
+    await iosPage.waitForTimeout(500);
+    iosTeamTxt = (await iosPage.textContent('#page')) || '';
+  }
+  ok(iosTeamTxt.includes('批量生成文档') && !iosTeamTxt.includes('批量生成 PDF'),
+    'iOS班组入口改名批量生成文档: ' + iosTeamTxt.slice(0, 160));
+  await iosPage.click('[data-act="batch-pdf-open"]');
+  await iosPage.waitForTimeout(400);
+  const iosBfmtTxt = (await iosPage.textContent('#sheet')) || '';
+  ok(iosBfmtTxt.includes('批量生成文档') && iosBfmtTxt.includes('生成 PDF 格式')
+    && iosBfmtTxt.includes('生成 Excel 格式')
+    && await iosPage.locator('.doc-fmt-card').count() === 2,
+    'iOS批量先选PDF/Excel格式');
+  await iosPage.click('[data-act="bpdf-format"][data-v="excel"]');
+  await iosPage.waitForTimeout(400);
+  const iosBatchTxt = (await iosPage.textContent('#sheet')) || '';
+  ok(iosBatchTxt.includes('批量生成文档（Excel）') && iosBatchTxt.includes('已选 0/2')
+    && iosBatchTxt.includes('一人一份') && iosBatchTxt.includes('合并一份')
+    && await iosPage.evaluate(() =>
+      document.querySelector('[data-act="bpdf-wage"][data-v="hide"]').classList.contains('on')
+      && document.querySelector('[data-act="bpdf-merge"][data-v="single"]').classList.contains('on')),
+    'iOS批量Excel默认不勾选/默认隐藏/一人一份或合并: ' + iosBatchTxt.slice(0, 200));
+  await iosPage.screenshot({ path: path.join(DIR, 'screenshot-112-ios-batch-excel.png') });
+  console.log('截图 112-ios-batch-excel');
+  await iosPage.fill('#bpdf-search', '张');
+  await iosPage.waitForTimeout(300);
+  await iosPage.click('#bpdf-worker-list .batch-check[data-name="张师傅"]');
+  await iosPage.waitForTimeout(300);
+  await iosPage.fill('#bpdf-search', '');
+  await iosPage.waitForTimeout(300);
+  ok(await iosPage.locator('#bpdf-worker-list .batch-check.on').count() === 1,
+    'iOS批量搜索勾选保留');
+  await iosPage.click('[data-act="bpdf-toggle-worker"][data-name="刘洋"]');
+  await iosPage.waitForTimeout(300);
+  await iosPage.click('[data-act="bpdf-merge"][data-v="merge"]');
+  await iosPage.waitForTimeout(300);
+  ok(((await iosPage.textContent('#sheet')) || '').includes('合并生成 1 份 Excel（2 人）'),
+    'iOS批量Excel合并一份按钮文案');
+  await iosPage.evaluate(() => { window.__iosDoc = null; });
+  await iosPage.click('[data-act="bpdf-generate"]');
+  await iosPage.waitForTimeout(800);
+  const iosMerged = await iosPage.evaluate(() => window.__iosDoc);
+  ok(!!iosMerged && iosMerged.kind === 'excel' && /\.xlsx$/.test(iosMerged.name)
+    && !iosMerged.name.includes('张师傅'),
+    'iOS批量合并一份单文件不带姓名: ' + (iosMerged && iosMerged.name));
+  const iosMergedText = Buffer.from(iosMerged.b64, 'base64').toString('utf8');
+  ok(iosMergedText.includes('汇总') && iosMergedText.includes('张师傅')
+    && iosMergedText.includes('刘洋') && !iosMergedText.includes('金额（元）')
+    && !iosMergedText.includes('¥'),
+    'iOS批量合并每人一表+汇总表隐藏无金额');
+  fs.writeFileSync(path.join(DIR, '样例-iOS批量合并-' + iosMerged.name),
+    Buffer.from(iosMerged.b64, 'base64'));
   await iosPage.close();
   /* 安卓仍保留备份位置入口（主页面为安卓环境） */
   await closeBackupSettings();
@@ -406,7 +329,7 @@
   ok(await page.locator('#overlay [data-act="wcal-share"]').count() === 0
     && await page.locator('#overlay .share-btn').count() === 0 && !wcalTxt.includes('⇪'),
     '工人日历页无分享按钮（v1.0.19，PDF 走批量生成）');
-  ok(wcalTxt.includes('批量生成 PDF'), '工人日历页底部提示 PDF 走批量生成');
+  ok(wcalTxt.includes('批量生成文档'), '工人日历页底部提示文档走批量生成');
   ok(wcalTxt.includes('2000') && wcalTxt.includes('上班 3 个工') && wcalTxt.includes('加班 6 小时'),
     '工人日历蓝卡只算张师傅银川1本月2000/3个工/加班6: ' + wcalTxt.slice(0, 220));
   ok((await page.textContent('#overlay .cal-day[data-date="' + todayS + '"]')).includes('¥1500'),
@@ -527,9 +450,10 @@
   /* 批量生成多人员工 PDF v1.0.18（班组长模式，默认不勾选） */
   ok(await page.locator('[data-act="batch-pdf-open"]').count() === 1
     && await page.locator('[data-act="batch-open"]').count() === 1,
-    '班组管理页有批量记工与批量生成PDF并排入口');
+    '班组管理页有批量记工与批量生成文档并排入口');
   await page.evaluate(() => {
     window.__batchPdfShares = []; window.__singlePdfShares = []; window.__batchPdfFiles = [];
+    window.__batchXlsShares = []; window.__batchXlsFiles = [];
     window.__toastLog = [];
     new MutationObserver(() => {
       const t = document.getElementById('toast').textContent;
@@ -541,14 +465,31 @@
         window.__batchPdfFiles = JSON.parse(json);
         window.__batchPdfShares.push(window.__batchPdfFiles.map(f =>
           ({ name: f.name, len: f.base64.length, head: f.base64.slice(0, 8) })));
+      },
+      shareExcel: (name, b64) => { window.__batchXlsSingle = { name, base64: b64 }; window.__batchXlsShares.push([{ name, len: b64.length, head: b64.slice(0, 8) }]); },
+      shareExcels: json => {
+        window.__batchXlsFiles = JSON.parse(json);
+        window.__batchXlsShares.push(window.__batchXlsFiles.map(f =>
+          ({ name: f.name, len: f.base64.length, head: f.base64.slice(0, 8) })));
       }
     };
   });
+  ok((await text('#page')).includes('批量生成文档')
+    && !(await text('#page')).includes('批量生成 PDF'), '班组入口改名批量生成文档');
   await page.click('[data-act="batch-pdf-open"]');
   await page.waitForTimeout(400);
+  let bfmtTxt = await text('#sheet');
+  ok(bfmtTxt.includes('批量生成文档') && bfmtTxt.includes('生成 PDF 格式')
+    && bfmtTxt.includes('生成 Excel 格式') && bfmtTxt.includes('Excel 可一人一份或合并一份'),
+    '批量生成文档先选PDF/Excel格式: ' + bfmtTxt.slice(0, 160));
+  await shot('105-batch-doc-format');
+  await page.click('[data-act="bpdf-format"][data-v="pdf"]');
+  await page.waitForTimeout(400);
   let bpdfTxt = await text('#sheet');
-  ok(bpdfTxt.includes('批量生成 PDF') && bpdfTxt.includes('已选 0/5') && bpdfTxt.includes('先选工人'),
+  ok(bpdfTxt.includes('批量生成文档（PDF）') && bpdfTxt.includes('已选 0/5') && bpdfTxt.includes('先选工人'),
     '批量PDF sheet打开默认不勾选: ' + bpdfTxt.slice(0, 160));
+  ok((await page.textContent('#sheet .opt-btn.on')).includes('隐藏工资'),
+    '批量文档默认隐藏工资');
   ok(await page.locator('[data-act="bpdf-generate"]').isDisabled(), '批量PDF未选工人生成按钮禁用');
   ok(bpdfTxt.includes('张师傅') && bpdfTxt.includes('本月 3 个工') && bpdfTxt.includes('显示工资')
     && bpdfTxt.includes('隐藏工资'), '批量PDF工人带本月个工摘要与工资显示选择');
@@ -585,7 +526,7 @@
   await page.click('[data-act="bpdf-month-open"]');
   await page.waitForTimeout(350);
   ok(await page.locator('#sheet.bp-night .bp-month').count() === 12
-    && (await text('#sheet')).includes('批量生成 PDF · 选择月份')
+    && (await text('#sheet')).includes('批量生成文档 · 选择月份')
     && (await text('#sheet')).includes('项目：银川1'),
     '月份选择器星轨抽屉：12月网格+项目chip');
   const futureMonths = await page.evaluate(() => {
@@ -598,4 +539,151 @@
   await shot('84-batch-month-picker');
   await page.evaluate(() => window.handleBack());
   await page.waitForTimeout(300);
-  ok((await text('#sheet')).includes('批量生成 PDF'), '月份选择器返回逐层回批量PDF');
+  ok((await text('#sheet')).includes('批量生成文档（PDF）'), '月份选择器返回逐层回批量文档');
+  await page.click('[data-act="bpdf-month-open"]');
+  await page.waitForTimeout(300);
+  const prevM = nowW.getMonth() === 0 ? 12 : nowW.getMonth();
+  if (nowW.getMonth() === 0) { await page.click('[data-act="bp-month-prev"]'); await page.waitForTimeout(250); }
+  await page.click('#sheet .bp-month[data-v="' + prevM + '"]');
+  await page.waitForTimeout(250);
+  await page.click('[data-act="bp-month-ok"]');
+  await page.waitForTimeout(300);
+  bpdfTxt = await text('#sheet');
+  ok(bpdfTxt.includes('本月 0 个工'), '批量PDF切上月摘要更新');
+  await page.click('[data-act="bpdf-month-open"]');
+  await page.waitForTimeout(300);
+  if (nowW.getMonth() === 0) { await page.click('[data-act="bp-month-next"]'); await page.waitForTimeout(250); }
+  await page.click('#sheet .bp-month[data-v="' + (nowW.getMonth() + 1) + '"]');
+  await page.waitForTimeout(250);
+  await page.click('[data-act="bp-month-ok"]');
+  await page.waitForTimeout(300);
+  /* 全选/反选 */
+  await page.click('[data-act="bpdf-all"]');
+  await page.waitForTimeout(300);
+  bpdfTxt = await text('#sheet');
+  ok(bpdfTxt.includes('已选 5/5') && bpdfTxt.includes('生成 5 份 PDF')
+    && !(await page.locator('[data-act="bpdf-generate"]').isDisabled()), '批量PDF全选后生成按钮可用');
+  await page.click('[data-act="bpdf-invert"]');
+  await page.waitForTimeout(300);
+  ok((await text('#sheet')).includes('已选 0/5')
+    && await page.locator('[data-act="bpdf-generate"]').isDisabled(), '批量PDF反选回0禁用');
+  await page.click('[data-act="bpdf-all"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="bpdf-generate"]');
+  await page.waitForFunction(() => window.__batchPdfShares.length === 1, null, { timeout: 20000 });
+  await page.waitForTimeout(300);
+  const bshare = await page.evaluate(() => ({
+    files: window.__batchPdfShares[0], singles: window.__singlePdfShares.length,
+    toastLog: window.__toastLog, toast: document.getElementById('toast').textContent }));
+  const ymLab = nowW.getFullYear() + '年' + (nowW.getMonth() + 1) + '月';
+  ok(bshare.files.length === 5 && bshare.singles === 0, '批量PDF多选走多文件分享桥sharePdfs共5份');
+  ok(['张师傅', '李师傅', '王强', '刘洋', '陈亮'].every(n =>
+      bshare.files.some(f => f.name === '银川1-' + n + '-' + ymLab + '.pdf')),
+    '批量PDF文件名逐人项目-姓名-月份: ' + bshare.files.map(f => f.name).join(','));
+  ok(bshare.files.every(f => f.head.startsWith('JVBERi') && f.len > 10000), '批量PDF每份均为有效PDF字节');
+  ok(bshare.toastLog.some(t => t.includes('正在生成')), '批量PDF生成过程有进度提示: ' + bshare.toastLog.join(' | '));
+  ok(bshare.toast.includes('已生成 5 份 PDF'), '批量PDF完成报告份数: ' + bshare.toast);
+  /* 抽2份实际落盘核对 + 内容只含本人 */
+  const bfiles = await page.evaluate(() => window.__batchPdfFiles);
+  ['张师傅', '王强'].forEach(n => {
+    const f = bfiles.find(x => x.name.includes(n));
+    fs.writeFileSync(path.join(DIR, f.name), Buffer.from(f.base64, 'base64'));
+    console.log('批量PDF样例已生成', f.name);
+  });
+  const breps = await page.evaluate(() => {
+    const z = window.__jigongPdf.buildWorkerReportFor(true, 'tp1', '张师傅',
+      new Date().getFullYear(), new Date().getMonth() + 1);
+    const w = window.__jigongPdf.buildWorkerReportFor(true, 'tp1', '王强',
+      new Date().getFullYear(), new Date().getMonth() + 1);
+    const hide = window.__jigongPdf.buildWorkerReportFor(false, 'tp1', '刘洋',
+      new Date().getFullYear(), new Date().getMonth() + 1);
+    return { zSub: z.subtitle, zTot: z.totals, wSub: w.subtitle, wTot: w.totals,
+      hideWage: hide.showWage, hideNotes: JSON.stringify(hide.rows.map(r => r.notes)) };
+  });
+  ok(breps.zSub.includes('银川1 · 张师傅') && breps.zTot.wage === 2000 && breps.zTot.gong === 3,
+    '批量PDF张师傅头部/合计只含本人');
+  ok(breps.wSub.includes('银川1 · 王强') && breps.wTot.wage === 500 && breps.wTot.gong === 1,
+    '批量PDF王强头部/合计只含本人');
+  ok(breps.hideWage === false && !breps.hideNotes.includes('¥'), '批量PDF隐藏版无金额');
+  /* 单选1人+隐藏工资 -> 单份分享；默认隐藏 */
+  await page.click('[data-act="batch-pdf-open"]');
+  await page.waitForTimeout(400);
+  await page.click('[data-act="bpdf-format"][data-v="pdf"]');
+  await page.waitForTimeout(400);
+  ok((await text('#sheet')).includes('已选 0/5'), '批量PDF再次打开仍默认不勾选');
+  await page.click('#sheet .batch-check[data-name="刘洋"]');
+  await page.waitForTimeout(250);
+  await page.click('[data-act="bpdf-wage"][data-v="hide"]');
+  await page.waitForTimeout(250);
+  ok((await text('#sheet')).includes('生成 1 份 PDF'), '批量PDF单选按钮显示1份');
+  await page.click('[data-act="bpdf-generate"]');
+  await page.waitForFunction(() => window.__singlePdfShares.length === 1, null, { timeout: 20000 });
+  await page.waitForTimeout(300);
+  const single = await page.evaluate(() => ({
+    s: window.__singlePdfShares[0], multi: window.__batchPdfShares.length,
+    toast: document.getElementById('toast').textContent }));
+  ok(single.s.name === '银川1-刘洋-' + ymLab + '.pdf' && single.multi === 1,
+    '批量PDF只选1人走单份分享: ' + single.s.name);
+  ok(single.toast.includes('已生成 1 份 PDF'), '批量PDF单份完成报告');
+  await page.click('[data-act="batch-pdf-open"]');
+  await page.waitForTimeout(400);
+  await page.click('[data-act="bpdf-format"][data-v="pdf"]');
+  await page.waitForTimeout(400);
+  ok((await page.textContent('#sheet .opt-btn.on')).includes('隐藏工资'),
+    '批量文档每次进入默认隐藏工资');
+  /* 返回分层：批量页 -> 格式页（勾选保留）-> 关闭；改选 Excel 一人一份 */
+  await page.click('#sheet .batch-check[data-name="张师傅"]');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.handleBack());
+  await page.waitForTimeout(400);
+  ok((await text('#sheet')).includes('生成 Excel 格式'), '批量页返回逐层回格式选择');
+  await page.click('[data-act="bpdf-format"][data-v="excel"]');
+  await page.waitForTimeout(400);
+  let bxlsTxt = await text('#sheet');
+  ok(bxlsTxt.includes('批量生成文档（Excel）') && bxlsTxt.includes('已选 1/5')
+    && bxlsTxt.includes('生成 1 份 Excel'), '改选Excel勾选保留: ' + bxlsTxt.slice(0, 160));
+  ok(await page.locator('#sheet [data-act="bpdf-wage"][data-v="hide"].on').count() === 1,
+    '批量Excel默认隐藏工资');
+  /* 搜索勾选保留 + 全选只作用搜索结果 */
+  await page.fill('#bpdf-search', '刘');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="bpdf-all"]');
+  await page.waitForTimeout(300);
+  ok((await text('#sheet')).includes('已选 2/5'), '批量Excel搜索全选只加搜索结果');
+  await page.fill('#bpdf-search', '');
+  await page.waitForTimeout(300);
+  ok(await page.locator('#bpdf-worker-list .batch-check.on').count() === 2,
+    '批量Excel清空搜索勾选保留');
+  await shot('106-batch-excel-sheet');
+  await page.click('[data-act="bpdf-generate"]');
+  await page.waitForFunction(() => window.__batchXlsShares.length === 1, null, { timeout: 20000 });
+  await page.waitForTimeout(300);
+  const bxls = await page.evaluate(() => ({
+    files: window.__batchXlsShares[0], toast: document.getElementById('toast').textContent }));
+  ok(bxls.files.length === 2
+    && bxls.files.some(f => f.name === '银川1-张师傅-' + ymLab + '.xlsx')
+    && bxls.files.some(f => f.name === '银川1-刘洋-' + ymLab + '.xlsx'),
+    '批量Excel一人一份独立xlsx文件名逐人: ' + bxls.files.map(f => f.name).join(','));
+  ok(bxls.files.every(f => f.head.startsWith('UEsDB') && f.len > 3000),
+    '批量Excel每份均为有效xlsx(ZIP)字节');
+  ok(bxls.toast.includes('已生成 2 份 Excel'), '批量Excel完成报告份数: ' + bxls.toast);
+  const bxlsFiles = await page.evaluate(() => window.__batchXlsFiles);
+  bxlsFiles.forEach(f => {
+    fs.writeFileSync(path.join(DIR, '样例-批量-' + f.name), Buffer.from(f.base64, 'base64'));
+    console.log('批量Excel样例已生成', f.name);
+  });
+  const bxlsContent = await page.evaluate(() => {
+    const dec = b64 => {
+      const bin = atob(b64); const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder('utf-8').decode(bytes);
+    };
+    const now = new Date(), y = now.getFullYear(), m = now.getMonth() + 1;
+    const hide = dec(window.__jigongPdf.buildBatchExcelFile(false, 'tp1', '张师傅', y, m).base64);
+    const show = dec(window.__jigongPdf.buildBatchExcelFile(true, 'tp1', '张师傅', y, m).base64);
+    const rest = dec(window.__jigongPdf.buildBatchExcelFile(false, 'tp2', '刘洋', y, m).base64);
+    return { hide, show, rest };
+  });
+  ok(!bxlsContent.hide.includes('¥') && !bxlsContent.hide.includes('借支')
+    && bxlsContent.hide.includes('SUM(') && bxlsContent.hide.includes('—'),
+    '批量Excel隐藏版无金额无借支备注、含合计公式与无加班横杠');

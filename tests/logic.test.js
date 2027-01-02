@@ -286,6 +286,10 @@ for (const t of L.THEMES) {
   ok(/^#[0-9a-f]{6}$/.test(v['--primary-soft']) && v['--primary-soft'] !== t.primary, t.name + ' 浅色tint生成');
   ok(/^\d+,\d+,\d+$/.test(v['--primary-rgb']), t.name + ' rgb三元组');
 }
+/* v1.0.52 取消界面风格：恢复主题设置8色，旧风格字段清除 */
+eq(L.THEMES.length, 8, '主题色共8种');
+eq(L.normalizeState({ projects: [], records: [], style: 'vitality', theme: 'green' }).style, undefined, '迁移清除旧风格字段');
+eq(L.normalizeState({ projects: [], records: [], style: 'chinese', theme: 'green' }).theme, 'green', '迁移保留已选主题色');
 eq(L.mixWhite('#000000', 1), '#ffffff', 'mixWhite全白');
 eq(L.mixWhite('#118bff', 0), '#118bff', 'mixWhite零比例不变');
 
@@ -437,7 +441,7 @@ eq(L.parseGithubRelease({ tag_name: 'nightly' }, 'android'), null, '非版本tag
 
 /* v1.0.23 全新安装预置项目名 + 老数据不改名 */
 eq(L.DEFAULT_PROJECT_NAME, '未命名', '全新安装预置项目名为未命名');
-eq(L.APP_VERSION, '1.0.50', '版本号1.0.50');
+eq(L.APP_VERSION, '1.0.58', '版本号1.0.58');
 const oldState = { role: 'leader', projects: [
     { id: 'a', name: '银川1', type: 'team', workers: ['张师傅'] },
     { id: 'b', name: '银川1', type: 'personal', workers: [] }],
@@ -492,7 +496,7 @@ eq(L.clearCustomBackupForIos(bkIosOld, true), false, 'iOS无自定义位置时�
 const bkAndroidKeep = { backupDirPath: '/storage/emulated/0/Tencent/记工', backupFileUri: 'content://doc/1' };
 eq(L.clearCustomBackupForIos(bkAndroidKeep, false), false, '安卓不清自定义位置');
 eq(bkAndroidKeep.backupDirPath, '/storage/emulated/0/Tencent/记工', '安卓任意位置保留');
-eq(L.APP_VERSION, '1.0.50', '版本号1.0.50');
+eq(L.APP_VERSION, '1.0.58', '版本号1.0.58');
 eq(L.fmtBytes(153213), '150 KB', '下载大小格式化KB');
 eq(L.fmtBytes(1048576), '1 MB', '下载大小格式化MB');
 eq(L.parseGithubRelease({ tag_name: 'v1.0.26', assets: [{ name: 'a.apk', browser_download_url: 'https://x/a', size: 153213 }] }, 'android').size, 153213, '更新资产带大小');
@@ -530,6 +534,46 @@ eq(L.backupEntrySubText({ lastAutoBackupAt: new Date(2027,0,1,2,26).getTime(), l
 eq(L.backupEntrySubText({ lastAutoBackupAt: new Date(2027,0,1,2,26).getTime(), lastAutoBackupOk: false }),
   '上次自动备份失败 1月1日 02:26', '入口显示失败');
 
+
+/* v1.0.58 双系统返回动画 + 批量生成文档（安卓功能同步苹果） */
+{
+  const fs = require('fs'), path = require('path'), root = path.join(__dirname, '..');
+  const app = fs.readFileSync(path.join(root, 'www/app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'www/index.html'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'android/src/com/xingchen/jigong/MainActivity.java'), 'utf8');
+  ok(app.includes('function backAnimEnabled()')
+    && !/function backAnimEnabled\(\) \{[^}]*isIosApp/.test(app),
+    '返回动画双系统启用无iOS门控');
+  ok(app.includes("'back-anim'") && app.includes('ev.clientX > 26'),
+    '左边缘26px跟手侧滑');
+  ok(app.includes('makeBackUnderlay') && app.includes('spawnBackExitClone')
+    && app.includes('setUnderlayParallax'), '上一页下层露出+出场克隆滑出+视差');
+  ok(app.includes('d.dx > threshold') && app.includes('vel > 0.45'),
+    '松手阈值/快速滑动判定返回，未达弹回');
+  ok(html.includes('#back-underlay') && html.includes('.back-exit-clone')
+    && html.includes('body.back-anim #overlay'), '返回动画样式双系统类触发');
+  ok(app.includes("function batchDocLabel() { return '批量生成文档'; }")
+    && !app.includes("isIosApp() ? '批量生成 PDF'"),
+    '双系统批量生成文档无iOS门控');
+  ok(app.includes('function openBatchDocFormat()') && app.includes('function buildBatchExcelFile('),
+    '批量先选格式+批量Excel单份生成');
+  ok(app.includes('shareExcelFiles(files)') && app.includes("replace(/\\.pdf$/i, '.xlsx')"),
+    '批量Excel一人一份多文件分享、文件名换xlsx');
+  ok(app.includes('showWage: false /* 默认隐藏工资'), '批量文档默认隐藏工资');
+  ok(app.includes('v1.0.58（2027-01-02）') && app.includes('双系统生成文档')
+    && main.includes('v1.0.58（2027-01-02）') && main.includes('双系统生成文档'),
+    '更新日志www+安卓原生写明双系统生成文档/批量/返回动画');
+  const iosVc = fs.readFileSync(path.join(root, 'ios/ProjectJigong/ViewController.swift'), 'utf8');
+  ok(iosVc.includes('shareExcel') && iosVc.includes('shareExcels')
+    && iosVc.includes('UTType(filenameExtension: "xlsx")')
+    && iosVc.includes('org.openxmlformats.spreadsheetml.sheet'),
+    'iOS原生Excel桥单/多文件+UTType');
+  ok(iosVc.includes('allowsBackForwardNavigationGestures = false'),
+    'iOS关闭原生前进后退手势由页内跟手接管');
+  ok(iosVc.includes('生成失败') && iosVc.includes('__nativeToast'),
+    'iOS文档生成失败明确提示');
+  console.log(`v1.0.58 双系统返回动画+批量文档断言通过，累计 ${n} 条`);
+}
 console.log(`逻辑测试全部通过：${n} 条断言`);
 
 /* v1.0.32 分享 PDF 选月份：快捷/跨年/标签/文件名 */
@@ -595,3 +639,101 @@ eq(L.parseLunarDayText('三十'), 30, 'iOS农历三十解析30');
 eq(L.parseLunarDayText('24'), 24, '安卓农历数字串解析24');
 eq(L.parseLunarDayText('二十四日'), 24, '农历二十四日解析24');
 console.log(`v1.0.49 农历断言通过，累计 ${n} 条`);
+
+/* v1.0.55 取消启动修复回退 v1.0.52 启动状态（原生资源断言） */
+{
+  const fs = require('fs'), path = require('path'), root = path.join(__dirname, '..');
+  const styles = fs.readFileSync(path.join(root, 'android/res/values/styles.xml'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'android/src/com/xingchen/jigong/MainActivity.java'), 'utf8');
+  ok(styles.includes('#F5F6F8') && styles.includes('#FFFFFF') && !styles.includes('splash_background'), '启动主题回退v1.0.52浅色');
+  ok(!fs.existsSync(path.join(root, 'android/res/values-v31/styles.xml')), '无Android12+启动屏覆盖');
+  ok(!fs.existsSync(path.join(root, 'android/res/drawable/splash_background.xml')), '无夜空启动底资源');
+  ok(!fs.existsSync(path.join(root, 'android/res/drawable-nodpi/splash_icon.png')), '无夜空启动图标资源');
+  ok(main.includes('setBackgroundDrawableResource(android.R.color.transparent)'), '窗口透明回退v1.0.52');
+  ok(main.includes('wv.setBackgroundColor(BG_COLOR)'), 'WebView加载期浅色底回退');
+  ok(!main.includes('NativeSplashView') && !main.includes('SPLASH_BG'), '无原生夜空启动层');
+  console.log(`v1.0.55 启动回退断言通过，累计 ${n} 条`);
+}
+
+/* v1.0.58 双系统生成文档 + Excel 导出（方案二清爽蓝） */
+{
+  const fs = require('fs'), path = require('path'), root = path.join(__dirname, '..');
+  const xp = L.makeProject('银川1', 'personal', 3000);
+  const xrecs = [
+    { projectId: xp.id, date: '2027-01-01', kind: 'dian', amount: 500, workGong: 1, otHours: 0, note: '正常上班' },
+    { projectId: xp.id, date: '2027-01-02', kind: 'dian', amount: 666.67, workGong: 1, otHours: 2, note: '加班赶工' },
+    { projectId: xp.id, date: '2027-01-03', kind: 'rest', amount: 0, note: '天气不好' },
+    { projectId: xp.id, date: '2027-01-04', kind: 'jie', amount: 300, category: '生活费', note: '预支' },
+    { projectId: xp.id, date: '2027-01-05', kind: 'dian', amount: 750, workGong: 1, otHours: 3, note: '工资750元' },
+    { projectId: xp.id, date: '2027-01-06', kind: 'dian', amount: 500, workGong: 1, otHours: 0, worker: '张师傅' }
+  ];
+  function xsec(y, m, show, personalOnly) {
+    const rows = L.dailyRows(xrecs, [xp], { range: L.monthRange(y, m), projectId: xp.id, personalOnly: !!personalOnly, fillDays: true });
+    if (!show) rows.forEach(r => { r.notes = r.notesHidden; });
+    return { title: y + '年' + m + '月', rows, totals: L.dailyTotals(rows) };
+  }
+  function unzipStored(buf) {
+    const out = {}; let off = 0;
+    while (off + 30 <= buf.length && buf.readUInt32LE(off) === 0x04034b50) {
+      const size = buf.readUInt32LE(off + 18), nlen = buf.readUInt16LE(off + 26), elen = buf.readUInt16LE(off + 28);
+      const name = buf.toString('utf8', off + 30, off + 30 + nlen);
+      out[name] = buf.toString('utf8', off + 30 + nlen + elen, off + 30 + nlen + elen + size);
+      off += 30 + nlen + elen + size;
+    }
+    return out;
+  }
+  /* 显示工资单月：工人身份只算本人（张师傅记录不入表） */
+  const showBytes = Buffer.from(L.buildXlsxWorkbook({
+    projLab: '银川1', subtitle: '项目：银川1 · 月份：2027年1月', rangeLabel: '2027年1月',
+    showWage: true, showProject: false, sections: [xsec(2027, 1, true, true)] }));
+  eq(showBytes.subarray(0, 2).toString(), 'PK', 'Excel文件头PK真xlsx');
+  const showParts = unzipStored(showBytes);
+  ok(showParts['xl/workbook.xml'].includes('2027年1月') && !showParts['xl/workbook.xml'].includes('总计'), '单月一个工作表无总计表');
+  ok(showParts['xl/styles.xml'].includes('FF1B6EF3') && showParts['xl/styles.xml'].includes('FFF2F7FE'), '方案二蓝表头+浅蓝交替行样式');
+  const s1 = showParts['xl/worksheets/sheet1.xml'];
+  ok(s1.includes('金额（元）') && s1.includes('本月工资') && s1.includes('未结算'), '显示版有金额列与工资汇总');
+  ok(s1.includes('<f>SUM(D8:D38)</f>') && s1.includes('<f>SUM(F8:F38)</f>'), '合计行个工/金额SUM公式');
+  ok(s1.includes('<v>666.67</v>') && s1.includes('<v>500</v>'), '金额数值单元格');
+  ok(s1.includes('>休<') && /s="1[56]"[^>]*><is><t[^>]*>休</.test(s1), '休息红休单元格');
+  ok(s1.includes('>—<'), '无加班中长横杠');
+  ok(!s1.includes('借支') && !s1.includes('生活费') && !s1.includes('天气不好'), '备注不显示借支/分类与休息原因');
+  ok(!s1.includes('张师傅'), '工人身份Excel不出现班组员工姓名');
+  ok(s1.includes('ySplit="7"') && s1.includes('autoFilter') && s1.includes('orientation="landscape"'), '冻结表头+筛选+横向打印');
+  /* 隐藏工资多月：每月一表+总计表，无任何金额 */
+  const hideBytes = Buffer.from(L.buildXlsxWorkbook({
+    projLab: '银川1', subtitle: '项目：银川1', rangeLabel: '2026年12月 -- 2027年1月',
+    showWage: false, showProject: false, sections: [xsec(2026, 12, false, true), xsec(2027, 1, false, true)] }));
+  const hideParts = unzipStored(hideBytes);
+  ok(hideParts['xl/workbook.xml'].includes('2026年12月') && hideParts['xl/workbook.xml'].includes('2027年1月')
+    && hideParts['xl/workbook.xml'].includes('总计'), '多月每月一表加总计表');
+  const hideAll = Object.values(hideParts).join('');
+  ok(!hideAll.includes('金额（元）') && !hideAll.includes('本月工资') && !hideAll.includes('未结算')
+    && !hideAll.includes('¥') && !hideAll.includes('666.67') && !hideAll.includes('750元'), '隐藏版无金额列/汇总/备注金额');
+  ok(hideParts['xl/worksheets/sheet3.xml'].includes('&apos;2027年1月&apos;!'), '总计表公式引用各月表');
+  ok(!hideAll.includes('张师傅') && !hideAll.includes('借支'), '隐藏版工人隔离+无借支');
+  /* 班组长口径保留工人姓名 */
+  const leaderParts = unzipStored(Buffer.from(L.buildXlsxWorkbook({
+    projLab: '银川1', subtitle: '项目：银川1', rangeLabel: '2027年1月',
+    showWage: true, showProject: false, sections: [xsec(2027, 1, true, false)] })));
+  ok(leaderParts['xl/worksheets/sheet1.xml'].includes('张师傅'), '班组长Excel保留工人姓名');
+  eq(L.xlsxSheetName('a/b:c', {}), 'abc', '工作表名去非法字符');
+  /* 入口门控与原生桥源码断言 */
+  const app = fs.readFileSync(path.join(root, 'www/app.js'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'android/src/com/xingchen/jigong/MainActivity.java'), 'utf8');
+  const provider = fs.readFileSync(path.join(root, 'android/src/com/xingchen/jigong/ApkProvider.java'), 'utf8');
+  const manifest = fs.readFileSync(path.join(root, 'android/AndroidManifest.xml'), 'utf8');
+  const iosPlist = fs.readFileSync(path.join(root, 'ios/ProjectJigong/Info.plist'), 'utf8');
+  ok(app.includes("function shareBtnLabel() { return '生成文档'; }")
+    && !app.includes("isIosApp() ? '导出 PDF'"), '双系统生成文档无iOS门控');
+  ok(app.includes('生成 PDF 格式') && app.includes('生成 Excel 格式'), '格式二级页两格式');
+  ok(app.includes('批量生成文档') && app.includes('bpdf-format'), '双系统批量生成文档可选格式');
+  ok(main.includes('shareExcel') && main.includes('spreadsheetml.sheet'), '安卓原生Excel分享桥xlsx MIME');
+  ok(provider.includes('"excel"') && provider.includes('spreadsheetml.sheet'), 'Provider Excel类型');
+  ok(manifest.includes('versionCode="59"') && manifest.includes('versionName="1.0.58"'), '安卓版本1.0.58/59');
+  ok(iosPlist.includes('<string>1.0.58</string>') && iosPlist.includes('<string>59</string>'), 'iOS版本1.0.58 build59');
+  const pbx = fs.readFileSync(path.join(root, 'ios/ProjectJigong.xcodeproj/project.pbxproj'), 'utf8');
+  ok(pbx.includes('MARKETING_VERSION = 1.0.58;') && pbx.includes('CURRENT_PROJECT_VERSION = 59;')
+    && pbx.includes('PRODUCT_BUNDLE_IDENTIFIER = com.xingchen.jigong;'), 'iOS工程版本/bundle id');
+  console.log(`v1.0.58 Excel断言通过，累计 ${n} 条`);
+}
+console.log(`逻辑测试全部通过：${n} 条断言`);

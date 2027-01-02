@@ -1,3 +1,506 @@
+  }
+  openSheet(html);
+}
+window.__backupPathPicked = function (path) {
+  if (!path) return;
+  if (isIosApp()) return; /* iOS 无自定义备份位置 */
+  state.backupDirPath = String(path);
+  state.backupFileUri = ''; state.backupFileName = '';
+  state.backupDirUri = ''; state.backupDirName = '';
+  var meta = loadMeta(); meta.lastAutoBackupDirFailed = false; meta.lastAutoBackupFailReason = '';
+  try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
+  save(); closeSheet(); render(); refreshBackupSettings();
+  toast('备份位置已设为「' + state.backupDirPath + '」');
+};
+
+/* 备份设置二级页（v1.0.31 方案三彩色图标列表）：五项功能原样，
+   只是从我的页合并进二级页；滑动进出/返回逐层走 overlay 栈 */
+var BK_ICONS = {
+  cloud: '<path d="M7 18.5h10.2a3.8 3.8 0 0 0 .7-7.5A5.8 5.8 0 0 0 6.6 9.4 4.4 4.4 0 0 0 7 18.5z"/>',
+  upload: '<path d="M12 16V5.5M7.2 10 12 5.2 16.8 10M5 19.5h14"/>',
+  download: '<path d="M12 4.5V15M7.2 10.2 12 15l4.8-4.8M5 19.5h14"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.7M20 3.5v4.8h-4.8"/>',
+  folder: '<path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h4l2.2 2.6H18a2.5 2.5 0 0 1 2.5 2.5v7.4A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.5z"/>',
+  restore: '<path d="M9 14 4 9l5-5M4.5 9H13a6.5 6.5 0 0 1 0 13h-3"/>'
+};
+function bkIcon(kind, color) {
+  return '<span class="bk-ico" style="background:' + color + '"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + BK_ICONS[kind] + '</svg></span>';
+}
+function bkRow(act, kind, color, title, sub) {
+  return '<button class="rowline bk-row" data-act="' + act + '">' + bkIcon(kind, color)
+    + '<span class="bk-main"><span class="bk-title">' + title + '</span>'
+    + '<span class="bk-sub">' + esc(sub) + '</span></span><span class="chev">›</span></button>';
+}
+function renderBackupSettings() {
+  $('#overlay').innerHTML =
+    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="close-overlay" aria-label="返回">‹</button>'
+    + '<div class="title" style="flex:1;font-size:20px;font-weight:700">备份设置</div>'
+    + '<div style="width:40px"></div></div></div>'
+    + '<div class="ov-body"><div class="wrap" style="padding-top:4px">'
+    + '<div class="card" style="padding:6px 16px">'
+    + bkRow('export-data', 'upload', '#118bff', '导出备份', '把备份文件发到微信或保存')
+    + bkRow('import-data', 'download', '#1db954', '导入备份', '从备份文件恢复数据')
+    + bkRow('auto-backup-now', 'refresh', '#f59e0b', '自动备份', autoBackupStatusText().indexOf('点按立即备份') >= 0 ? autoBackupStatusText() : autoBackupStatusText() + ' · 点按立即备份')
+    + bkRow('backup-dir-open', 'folder', '#8b5cf6', '备份位置', backupDirLabel())
+    + bkRow('restore-auto-backup', 'restore', '#ef4444', '从自动备份恢复', '用自动备份覆盖当前数据')
+    + '</div></div></div>';
+  $('#overlay').classList.add('show'); animateOverlayIfPending();
+  ui.overlay = 'backup-settings';
+}
+function openBackupSettings(isRestore) {
+  if (!isRestore) pushScreen({ type: 'backup-settings' });
+  renderBackupSettings();
+}
+/* 备份状态/位置变化后，若正停在备份设置页原地刷新五项文案 */
+function refreshBackupSettings() {
+  if (ui.overlay === 'backup-settings') renderBackupSettings();
+}
+function autoBackupStatusText() {
+  var meta = loadMeta();
+  if (!meta.lastAutoBackupAt) return '尚未备份 · 点按立即备份';
+  var d = new Date(meta.lastAutoBackupAt);
+  var t = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  if (isIosApp()) return (meta.lastAutoBackupOk ? '上次备份 ' : '上次备份失败 ') + t + ' · 本机 Documents';
+  var place = meta.lastAutoBackupPlace || backupDirLabel();
+  return (meta.lastAutoBackupOk ? '上次备份 ' : '上次备份失败 ') + t + ' · ' + place
+    + (meta.lastAutoBackupDirFailed ? '（' + backupFailHint(meta.lastAutoBackupFailReason) + '）' : '');
+}
+
+/* ===== 用户须知（v1.0.39 方案三浅色简洁卡片） =====
+   全文与 用户须知.md 一致，含数据丢失免责句；首次全新安装同意页与
+   「我的 → 用户须知」二级页共用同一份内容 */
+function noticeBodyHtml() {
+  return '<div class="notice-body">'
+    + '<h3>一、数据存在哪，会不会丢</h3><ul>'
+    + '<li>本 app 是<strong>离线单机</strong>的：没有账号、没有服务器，记工、统计、PDF、备份全在本机完成，没网也能用。</li>'
+    + '<li>数据存在手机本地。<strong>卸载 app、清除 app 数据、换手机不迁移，数据就会没</strong>，所以备份很重要。</li>'
+    + '<li>app 会<strong>自动备份</strong>：每次记工后约 2 秒、打开 app 时、切到后台时，自动把全部数据写成一个文件「<strong>记工自动备份.json</strong>」。安卓默认在「下载」文件夹，也可以在「我的 → 备份设置 → 备份位置」里选任意文件夹；苹果固定在本机 Documents，不能选位置。</li>'
+    + '<li>建议隔段时间把备份文件发到微信文件传输助手或存到网盘，多留一份保险。</li>'
+    + '<li>恢复数据：「我的 → 备份设置 → 从自动备份恢复」，或「导入备份」选以前导出的文件。恢复会覆盖当前数据，操作前先确认。</li>'
+    + '<li>换手机：旧手机「导出备份」→ 把文件传到新手机 → 新手机「导入备份」。</li></ul>'
+    + '<div class="notice-warn">任何人员因自身原因（卸载，换机，删除备份文件）等一系列造成的记工数据丢失，开发团队人员不负任何责任。</div>'
+    + '<h3>二、工人 / 班组长两种身份</h3><ul>'
+    + '<li>在「项目」页顶部点「我是工人 / 点击切换为班组长」切换。</li>'
+    + '<li><strong>工人身份</strong>：只看、只记自己的工。日历、统计、PDF 都只算本人，记工和借支时不会出现选工人。</li>'
+    + '<li><strong>班组长身份</strong>：可以添加工人、批量记工、批量生成每个工人的文档（PDF 一人一份，Excel 可一人一份或合并一份）。</li>'
+    + '<li>两种身份共用同一份数据，切换不会丢记录。工人名单删掉只是从名单移除，历史记录还在。</li>'
+    + '<li>最多建 50 个项目，工人人数不限。</li></ul>'
+    + '<h3>三、记工和借支</h3><ul>'
+    + '<li>记工分<strong>点工、包工、工量</strong>三种。点工/包工可选 1 个工、选工天、选小时、上下午、休息；加班可选无加班、选工天、选小时。</li>'
+    + '<li>工钱按项目设置里的标准算（如 8 小时 = 1 个工 = 500 元），点工钱右边的标准可以改。</li>'
+    + '<li><strong>休息</strong>：选休息类型（正常休息、天气不好等），日历上显示红字「休」，不算工钱。</li>'
+    + '<li>日期可以多选，一次记多天。</li>'
+    + '<li>借支/结算单独记，借支当天日历日期右上角有<strong>绿点</strong>标记。</li>'
+    + '<li>日历上：金额是当天工钱，橙色小字是加班时长，红字「休」是休息。</li>'
+    + '<li>点日历某天可以看当天记录、补记、修改、删除。记错了点记录进去改，不用删了重记。</li>'
+    + '<li>备注和照片凭证都可以加，照片只存在本机。</li></ul>'
+    + '<h3>四、生成文档</h3><ul>'
+    + '<li>日历/统计页右上角「生成文档」，先选生成 PDF 格式或 Excel 格式，再选月份：可单选、多选、跨年，有本月/近 3 月/近 6 月/全年快捷选。Excel 是清爽蓝表格，可在电脑上编辑计算。</li>'
+    + '<li><strong>默认隐藏工资</strong>：不显示任何金额，备注里的钱也会抹掉。需要带工资时，点右上角切换「显示工资」。</li>'
+    + '<li>多个月可以「合并成一份」或「每月一份」。每月整月一页，不会断页。</li>'
+    + '<li>没上班、没加班的地方划横杠；休息显示红字「休」不写原因；借支不会出现在文档备注里。</li>'
+    + '<li>文件名只有项目名和月份，不带工资字样。生成后可以分享到微信等，安卓下载文件夹、苹果本机 Documents 里也有一份。</li>'
+    + '<li>班组长批量生成文档：可选 PDF 或 Excel，Excel 可一人一份或合并一份；默认不选工人，选谁生成谁的。</li></ul>'
+    + '<h3>五、更新和安装</h3><ul>'
+    + '<li>安卓新版<strong>直接覆盖安装</strong>即可，数据保留，不要先卸载。</li>'
+    + '<li>app 内有新版本会弹窗提醒，点「立即更新」下载安装；也可以在「我的」里手动检查更新。</li>'
+    + '<li>苹果版是未签名 IPA，需要用<strong>全能签</strong>签名安装，同样覆盖安装保留数据，不要卸载重装。全能签证书一般约一年有效，偶尔会掉签（app 打不开），掉签时重新签名覆盖安装，数据还在，千万别卸载；免费 Apple ID 签名只有 7 天有效。</li>'
+    + '<li>更新前建议先确认自动备份是最新时间（「我的 → 备份设置」能看到上次备份时间）。</li></ul>'
+    + '<h3>六、注意事项</h3><ul>'
+    + '<li>工钱算得对不对，取决于项目设置里的标准（几小时一个工、一个工多少钱），新建项目先把标准设对。</li>'
+    + '<li>隐藏工资 PDF 也请自己检查一遍再发给别人，备注是自己写的，写了敏感内容隐藏版只抹金额、不抹文字。</li>'
+    + '<li>主题颜色、深色模式、启动动画开关都在「我的」里，默认跟随系统深浅色。</li>'
+    + '<li>底栏可以按住拖动切换页面，普通点按也可以。</li>'
+    + '<li>返回键逐层返回，不会直接退出；在日历首页连按两次返回才退出。</li>'
+    + '<li>数据只在本机，手机丢了又没备份就找不回来，备份文件请多存一份到别处。</li></ul>'
+    + '</div>';
+}
+function showNoticeGate() {
+  if (document.getElementById('notice-gate')) return;
+  var gate = document.createElement('div');
+  gate.id = 'notice-gate';
+  gate.innerHTML = '<div class="ng-scroll">'
+    + '<div class="ng-icon" aria-hidden="true">记</div>'
+    + '<h1 class="ng-title">用户须知</h1>'
+    + '<p class="ng-sub">首次使用请阅读，同意后进入应用</p>'
+    + '<div class="ng-card">' + noticeBodyHtml() + '</div>'
+    + '<label class="ng-check"><input type="checkbox" id="notice-check" checked><span>我已阅读并同意以上须知</span></label>'
+    + '<button class="ng-agree" data-act="notice-agree">我同意，进入应用</button>'
+    + '<p class="ng-foot">仅首次弹出 · 之后可在「我的 → 用户须知」查看</p>'
+    + '</div>';
+  document.body.appendChild(gate);
+  var chk = gate.querySelector('#notice-check');
+  var btn = gate.querySelector('.ng-agree');
+  chk.addEventListener('change', function () { btn.disabled = !chk.checked; });
+}
+function agreeNotice() {
+  var chk = document.getElementById('notice-check');
+  if (chk && !chk.checked) { toast('请先勾选「我已阅读并同意以上须知」'); return; }
+  try { localStorage.setItem(LS_AGREE_KEY, '1'); } catch (e) {}
+  needNoticeGate = false;
+  var gate = document.getElementById('notice-gate');
+  if (gate && gate.parentNode) gate.parentNode.removeChild(gate);
+  save(); /* 同意后才落盘种子数据并触发自动备份 */
+  setTimeout(function () { checkGithubUpdate(false); }, 800);
+}
+function openNoticePage(isRestore) {
+  if (!isRestore) pushScreen({ type: 'notice' });
+  $('#overlay').innerHTML =
+    '<div class="ov-head"><div class="ov-title-row"><button class="back-btn" data-act="close-overlay" aria-label="返回">‹</button>'
+    + '<div class="title" style="flex:1;font-size:20px;font-weight:700">用户须知</div>'
+    + '<div style="width:40px"></div></div></div>'
+    + '<div class="ov-body"><div class="wrap" style="padding-top:6px">'
+    + '<div class="ng-card">' + noticeBodyHtml() + '</div>'
+    + '<p class="ng-foot" style="margin:14px 0 4px">项目记工 · 本地离线记工</p>'
+    + '</div></div>';
+  $('#overlay').classList.add('show'); animateOverlayIfPending();
+  ui.overlay = 'notice';
+}
+function save() {
+  var text = JSON.stringify(state);
+  try {
+    /* 双份冗余：先写备份键再写主键，任一写坏/中断另一份仍完整 */
+    localStorage.setItem(LS_BAK_KEY, text);
+    localStorage.setItem(LS_KEY, text);
+  } catch (e) { toast('保存失败：存储空间不足，可删掉照片或导出备份后清理'); return; }
+  if (suppressAutoBackupOnce) { suppressAutoBackupOnce = false; return; }
+  dataLostSuspect = false; /* 用户已产生新数据，恢复自动备份 */
+  scheduleAutoBackup();
+}
+/* 导入/恢复共用：覆盖当前数据（调用前已二次确认） */
+function applyImportedState(s, msg) {
+  state = normalizeState(s) || s;
+  clearIosCustomBackup(); /* 导入的备份带自定义位置时，iOS 同样清掉只用默认 */
+  calProject();
+  if (state.lastProjectId && !projById(state.lastProjectId)) state.lastProjectId = '';
+  ui.statsProjId = ''; ui.statsWorker = '';
+  applyAppearance();
+  save(); closeSheet(); render(); toast(msg);
+}
+function nativeBackupError() {
+  try {
+    if (window.AndroidBridge && AndroidBridge.getLastBackupError)
+      return String(AndroidBridge.getLastBackupError() || '');
+  } catch (e) {}
+  return loadMeta().lastAutoBackupFailReason || '';
+}
+/* 从自动备份恢复：优先读自定义备份文件/文件夹，读不到回退下载文件夹并提示；
+   都读不到则引导手动选文件 */
+function restoreFromAutoBackup() {
+  var text = '', source = '', customFailed = false;
+  if (!isIosApp() && state.backupDirPath && window.AndroidBridge && AndroidBridge.readAutoBackupFromPath) {
+    try { text = AndroidBridge.readAutoBackupFromPath(state.backupDirPath) || ''; } catch (e) {}
+    if (tryParseState(text)) source = backupDirLabel();
+    else { customFailed = true; text = ''; }
+  }
+  if (!source && !isIosApp() && state.backupFileUri && window.AndroidBridge && AndroidBridge.readAutoBackupFromFile) {
+    try { text = AndroidBridge.readAutoBackupFromFile(state.backupFileUri) || ''; } catch (e) {}
+    if (tryParseState(text)) source = backupDirLabel();
+    else { customFailed = true; text = ''; }
+  }
+  if (!source && !isIosApp() && state.backupDirUri && window.AndroidBridge && AndroidBridge.readAutoBackupFromDir) {
+    try { text = AndroidBridge.readAutoBackupFromDir(state.backupDirUri) || ''; } catch (e) {}
+    if (tryParseState(text)) source = backupDirLabel();
+    else { customFailed = true; text = ''; }
+  }
+  if (!source) {
+    try {
+      if (window.AndroidBridge && AndroidBridge.readAutoBackup) text = AndroidBridge.readAutoBackup() || '';
+    } catch (e) {}
+    if (tryParseState(text)) source = isIosApp() ? '本机 Documents' : '下载文件夹';
+  }
+  var s = tryParseState(text);
+  if (!s) {
+    confirmSheet('从自动备份恢复', '没找到备份位置「' + backupDirLabel() + '」'
+      + (customFailed ? '（' + backupFailHint(nativeBackupError()) + '）' : '')
+      + '。可以点「选择备份文件」，手动选择自动备份（或之前导出的备份）导入。',
+      '选择备份文件', function () {
+        closeSheet();
+        var f = $('#import-file'); if (f) f.click();
+      });
+    return;
+  }
+  confirmSheet('从自动备份恢复',
+    (customFailed ? backupFailHint(nativeBackupError()) + '，已改用默认位置的备份。' : '')
+    + '将用「' + source + '」自动备份里的 ' + s.projects.length + ' 个项目、'
+    + s.records.length + ' 条记录覆盖当前数据，确定恢复？', '确定恢复', function () {
+    applyImportedState(s, '已从自动备份恢复');
+  });
+}
+/* 当前主题 + 把主色变量写到 :root，全 app 即时生效 */
+/* 安卓/苹果均为 8 种主题色 */
+function currentTheme() { return themeById(state.theme); }
+function systemDark() {
+  try { return !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches); }
+  catch (e) { return false; }
+}
+function isDarkNow() { return resolveAppearance(state.appearance, systemDark()) === 'dark'; }
+function applyTheme() {
+  var vars = themeVars(currentTheme(), isDarkNow()), root = document.documentElement;
+  Object.keys(vars).forEach(function (k) { root.style.setProperty(k, vars[k]); });
+  root.dataset.theme = currentTheme().id; /* 深灰黑主题底栏深色玻璃靠 [data-theme] 区分 */
+  delete root.dataset.style; /* v1.0.52 已取消界面风格 */
+}
+/* 外观（浅色/深色/跟随系统）：写 data-appearance 驱动深色 CSS，
+   同步原生状态栏图标颜色（深色白图标、浅色黑图标） */
+function applyAppearance() {
+  var dark = isDarkNow(), root = document.documentElement;
+  root.dataset.appearance = dark ? 'dark' : 'light';
+  root.dataset.appearanceMode = appearanceById(state.appearance).id;
+  root.style.colorScheme = dark ? 'dark' : 'light';
+  applyTheme();
+  if (window.AndroidBridge && AndroidBridge.setDarkMode) {
+    try { AndroidBridge.setDarkMode(dark); } catch (e) {}
+  }
+  if (window.AndroidBridge && AndroidBridge.setSplashEnabled) {
+    try { AndroidBridge.setSplashEnabled(!!state.splashEnabled); } catch (e) {}
+  }
+}
+try {
+  var darkMq = window.matchMedia && matchMedia('(prefers-color-scheme: dark)');
+  if (darkMq && darkMq.addEventListener)
+    darkMq.addEventListener('change', function () {
+      if (appearanceById(state.appearance).id === 'system') applyAppearance();
+    });
+} catch (e) {}
+function $(sel, root) { return (root || document).querySelector(sel); }
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function pad(n) { return (n < 10 ? '0' : '') + n; }
+function dateStr(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function todayStr() { return dateStr(new Date()); }
+function projById(id) { return state.projects.filter(function (p) { return p.id === id; })[0] || null; }
+/* 工人名册（跨项目同名合并）：名册 ∪ 各项目名单 */
+function rosterNames() {
+  var out = [], seen = {};
+  (state.teamWorkers || []).forEach(function (w) {
+    if (w.name && !seen[w.name]) { seen[w.name] = 1; out.push(w.name); }
+  });
+  state.projects.forEach(function (p) {
+    (p.workers || []).forEach(function (name) {
+      if (name && !seen[name]) { seen[name] = 1; out.push(name); }
+    });
+  });
+  return out;
+}
+function workerNote(name) {
+  var w = (state.teamWorkers || []).filter(function (x) { return x.name === name; })[0];
+  return w ? (w.note || '') : '';
+}
+/* 确保工人进名册（可选同时进某项目名单），记工选人/批量记工共用 */
+function ensureWorker(name, project) {
+  name = String(name || '').trim();
+  if (!name) return;
+  if (!state.teamWorkers.some(function (w) { return w.name === name; }))
+    state.teamWorkers.push({ name: name, note: '' });
+  if (project && project.workers.indexOf(name) < 0) project.workers.push(name);
+}
+function workerProjects(name) {
+  return state.projects.filter(function (p) { return (p.workers || []).indexOf(name) >= 0; });
+}
+/* 日历当前查看项目：null=全部项目；选中项目被删/导入后不存在则自动回退全部 */
+function calProject() {
+  if (!state.calProjectId) return null;
+  var p = projById(state.calProjectId);
+  if (!p) { state.calProjectId = ''; save(); }
+  return p;
+}
+/* 新增记工默认项目：日历选中的项目 > 上次用的项目 > 第一个项目 */
+function defaultFormProjectId() {
+  var cp = calProject();
+  if (cp) return cp.id;
+  if (state.lastProjectId && projById(state.lastProjectId)) return state.lastProjectId;
+  return state.projects[0] && state.projects[0].id;
+}
+function money(n) { return fmtMoney(n, state.hideMoney); }
+var toastTimer = null;
+window.__nativeToast = function (msg) { toast(String(msg || '')); }; /* 原生桥失败提示回调 */
+function toast(msg) {
+  var el = $('#toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2200);
+}
+function vibrate() { try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) {} }
+
+/* 农历小字：Intl 中文历法 */
+var lunarDayFmt = null, lunarMonthFmt = null;
+try {
+  lunarDayFmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { day: 'numeric' });
+  lunarMonthFmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { month: 'long' });
+} catch (e) {}
+var LUNAR_DAYS = ['', '初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十',
+  '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十',
+  '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
+var LUNAR_MONTHS = { '一月': '正月', '十一月': '冬月', '十二月': '腊月' };
+function lunarText(d) {
+  if (!lunarDayFmt) return '';
+  try {
+    var day = parseLunarDayText(lunarDayFmt.format(d));
+    if (day === 1) {
+      var m = lunarMonthFmt.format(d).replace(/^闰/, '闰');
+      return LUNAR_MONTHS[m] || m;
+    }
+    return LUNAR_DAYS[day] || '';
+  } catch (e) { return ''; }
+}
+function copyText(text, okMsg) {
+  function done() { toast(okMsg || '已复制'); }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(); });
+  } else fallbackCopy();
+  function fallbackCopy() {
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) { toast('复制失败'); }
+    document.body.removeChild(ta);
+  }
+}
+
+/* ================= PDF 工资表 =================
+   canvas 按 A4 150dpi 绘制（中文用系统字体）→ JPEG 页 → buildPdfFromJpegs 封装
+   → 原生桥存「下载」文件夹并弹系统分享；浏览器里则直接下载。 */
+function sanitizeFilename(name) {
+  return String(name || '').replace(/[\\/:*?"<>|]/g, '').trim() || '记工';
+}
+/* showWage=true 显示工资版；false 隐藏工资版（无工资列、备注抹金额）。文件名不带显示/隐藏后缀，只留项目+月份/范围 */
+function finishReport(base, showWage) {
+  showWage = showWage !== false;
+  base.showWage = showWage;
+  base.summary = pdfSummary(base.totals);
+  function hideRows(rows) {
+    return rows.map(function (r) {
+      var c = {};
+      Object.keys(r).forEach(function (k) { c[k] = r[k]; });
+      c.notes = (r.notesHidden || []).slice();
+      return c;
+    });
+  }
+  if (!showWage) {
+    base.rows = hideRows(base.rows);
+    if (base.sections) base.sections.forEach(function (sec) { sec.rows = hideRows(sec.rows); });
+  }
+  return base;
+}
+/* 分享 PDF 范围：跟随当前选中项目（日历查看项目 / 统计筛选） */
+function pdfScopeFor(source) {
+  var personalOnly = state.role !== 'leader'; /* 工人身份 PDF 只含本人，班组长保留全班/按工人 */
+  if (source === 'stats') {
+    var sp = ui.statsProjId ? projById(ui.statsProjId) : null;
+    return {
+      projectId: sp ? sp.id : null, projectType: ui.statsProjType || null,
+      kind: ui.statsKind || null, worker: personalOnly ? null : (ui.statsWorker || null),
+      personalOnly: personalOnly,
+      projLab: sp ? sp.name : (ui.statsProjType === 'team' ? '班组记工'
+        : ui.statsProjType === 'personal' ? '个人记工' : '全部项目'),
+      showProject: !sp
+    };
+  }
+  var cp = calProject();
+  return {
+    projectId: cp ? cp.id : null, projectType: null, kind: null, worker: null,
+    personalOnly: personalOnly,
+    projLab: cp ? cp.name : '全部项目', showProject: !cp
+  };
+}
+function monthSection(scope, y, m) {
+  var rows = dailyRows(state.records, state.projects, {
+    range: monthRange(y, m), projectId: scope.projectId,
+    projectType: scope.projectType, kind: scope.kind, worker: scope.worker,
+    personalOnly: !!scope.personalOnly, fillDays: true
+  });
+  return { y: y, m: m, title: y + '年' + m + '月', rows: rows, totals: dailyTotals(rows) };
+}
+function scopeSubtitle(scope, monthsText) {
+  var parts = ['项目：' + scope.projLab];
+  if (scope.worker) parts.push('工人：' + scope.worker);
+  if (scope.kind) parts.push('类型：' + KIND_LABEL[scope.kind]);
+  parts.push('月份：' + monthsText, '生成日期：' + todayStr());
+  return parts.join('　·　');
+}
+function buildMonthReport(showWage, scope, y, m) {
+  var sec = monthSection(scope, y, m);
+  return finishReport({
+    subtitle: scopeSubtitle(scope, sec.title), monthTitle: sec.title,
+    rows: sec.rows, totals: sec.totals, showProject: scope.showProject,
+    filename: sanitizeFilename(scope.projLab + '-' + sec.title
+      + (scope.kind ? '-' + KIND_LABEL[scope.kind] : '')) + '.pdf'
+  }, showWage);
+}
+/* 合并多月一份：各月分节表 + 每月小计 + 最后总计 */
+function buildMergedReport(showWage, keys, scope) {
+  var sorted = sortMonthKeys(keys);
+  var sections = sorted.map(function (k) {
+    var p = parseMonthKey(k); return monthSection(scope, p[0], p[1]);
+  });
+  var rows = [], t = { gong: 0, ot: 0, wage: 0, jie: 0, jiesuan: 0, liangCount: 0, liangAmt: 0 };
+  sections.forEach(function (sec) {
+    rows = rows.concat(sec.rows);
+    ['gong', 'ot', 'wage', 'jie', 'jiesuan', 'liangCount', 'liangAmt'].forEach(function (k) {
+      t[k] = round2(t[k] + sec.totals[k]);
+    });
+  });
+  return finishReport({
+    subtitle: scopeSubtitle(scope, monthsLabel(sorted)),
+    rows: rows, sections: sections, totals: t, showProject: scope.showProject,
+    filename: sanitizeFilename(scope.projLab + '-' + monthsFilenamePart(sorted)
+      + (scope.kind ? '-' + KIND_LABEL[scope.kind] : '')) + '.pdf'
+  }, showWage);
+}
+function buildCalendarReport(showWage) {
+  var y = ui.calY, m = ui.calM, range = monthRange(y, m), cp = calProject();
+  var opt = { range: range, projectId: cp ? cp.id : null, personalOnly: state.role !== 'leader', fillDays: true };
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  return finishReport({
+    subtitle: ['项目：' + (cp ? cp.name : '全部项目'), '月份：' + y + '年' + m + '月',
+      '生成日期：' + todayStr()].join('　·　'), monthTitle: y + '年' + m + '月',
+    rows: rows, totals: t, showProject: !cp,
+    filename: sanitizeFilename((cp ? cp.name : '全部项目') + '-' + y + '年' + m + '月') + '.pdf'
+  }, showWage);
+}
+function buildStatsReport(showWage) {
+  var range = presetRange(ui.statsPreset, new Date());
+  var sp = ui.statsProjId ? projById(ui.statsProjId) : null;
+  var opt = {
+    range: range, kind: ui.statsKind || null,
+    projectType: ui.statsProjType || null, projectId: sp ? sp.id : null,
+    worker: state.role === 'leader' ? (ui.statsWorker || null) : null,
+    personalOnly: state.role !== 'leader', fillDays: false
+  };
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  var presetLab = { month: '本月', lastMonth: '上月', year: '今年', all: '全部时间' }[ui.statsPreset] || '本月';
+  var projLab = sp ? sp.name : (ui.statsProjType === 'team' ? '班组记工'
+    : ui.statsProjType === 'personal' ? '个人记工' : '全部项目');
+  var rangeLab = range ? range[0] + ' 至 ' + range[1] : '全部时间';
+  return finishReport({
+    subtitle: ['项目：' + projLab, '类型：' + (ui.statsKind ? KIND_LABEL[ui.statsKind] : '全部'),
+      '范围：' + presetLab + '（' + rangeLab + '）', '生成日期：' + todayStr()].join('　·　'),
+    rows: rows, totals: t, showProject: !sp,
+    filename: sanitizeFilename(projLab + '-' + (range ? range[0] + '至' + range[1] : '全部时间')
+      + (ui.statsKind ? '-' + KIND_LABEL[ui.statsKind] : '')) + '.pdf'
+  }, showWage);
+}
+
+/* 工人日历页 PDF：只含该工人该项目当月，头部注明项目与员工姓名，
+   文件名「项目名-员工姓名-2026年12月.pdf」 */
+function buildWorkerReportFor(showWage, projectId, name, y, m) {
+  var proj = projById(projectId);
+  var range = monthRange(y, m);
+  var opt = { range: range, projectId: projectId, worker: name, fillDays: true };
+  var rows = dailyRows(state.records, state.projects, opt);
+  var t = dailyTotals(rows);
+  return finishReport({
+    subtitle: ['项目：' + (proj ? proj.name : '') + ' · ' + name, '月份：' + y + '年' + m + '月',
+      '生成日期：' + todayStr()].join('　·　'), monthTitle: y + '年' + m + '月',
+    rows: rows, totals: t, showProject: false,
+    filename: sanitizeFilename((proj ? proj.name : '项目') + '-' + name + '-' + y + '年' + m + '月') + '.pdf'
+  }, showWage);
+}
 function buildWorkerReport(showWage) {
   return buildWorkerReportFor(showWage, workerCal.projectId, workerCal.name, workerCal.y, workerCal.m);
 }
@@ -290,17 +793,49 @@ function generatePdfReport(report) {
    显示/隐藏工资，每次进入默认隐藏；快捷+月份网格多选跨年，
    合并一份（含各月表与总计）或每月一份多文件分享 */
 var pdfShare = null, pdfShareGenerating = false;
-function openPdfShare(source, isRestore) {
+/* v1.0.56 安卓、v1.0.58 双系统：分享按钮改「生成文档」，
+   先选 PDF/Excel 格式二级页，再选月份。 */
+function shareBtnLabel() { return '生成文档'; }
+function openDocShare(source) {
+  openDocFormat(source, false);
+}
+function openDocFormat(source, isRestore) {
+  if (!isRestore) pushScreen({ type: 'doc-format', source: source });
+  var scope = pdfScopeFor(source);
+  $('#overlay').innerHTML =
+    '<div class="ov-head"><div class="ov-title-row">'
+    + '<button class="back-btn" data-act="close-overlay" aria-label="返回">‹</button>'
+    + '<div class="title ps-title">生成文档</div></div></div>'
+    + '<div class="ov-body"><div class="wrap" style="padding-top:6px">'
+    + '<div class="ps-flow">项目：' + esc(scope.projLab) + ' · 选择生成格式，再选月份</div>'
+    + '<button class="doc-fmt-card" data-act="doc-format" data-v="pdf">'
+    + '<span class="doc-fmt-ic pdf">PDF</span>'
+    + '<span class="doc-fmt-main"><span class="doc-fmt-name">生成 PDF 格式</span>'
+    + '<span class="doc-fmt-sub">整月一页，适合直接发微信查看</span></span>'
+    + '<span class="doc-fmt-arrow">›</span></button>'
+    + '<button class="doc-fmt-card" data-act="doc-format" data-v="excel">'
+    + '<span class="doc-fmt-ic xls">XLS</span>'
+    + '<span class="doc-fmt-main"><span class="doc-fmt-name">生成 Excel 格式</span>'
+    + '<span class="doc-fmt-sub">清爽蓝表格，可在电脑上编辑计算</span></span>'
+    + '<span class="doc-fmt-arrow">›</span></button>'
+    + '<div class="ps-note">两种格式都默认隐藏工资，选月份时可切换显示<br>班组长批量生成文档仍在班组管理里，可选 PDF 或 Excel</div>'
+    + '</div></div>';
+  $('#overlay').classList.add('show'); animateOverlayIfPending();
+  ui.overlay = 'doc-format';
+}
+function openPdfShare(source, isRestore, format) {
   if (!isRestore || !pdfShare) {
     var now = new Date();
     var defY = source === 'calendar' ? ui.calY : now.getFullYear();
     var defM = source === 'calendar' ? ui.calM : now.getMonth() + 1;
     pdfShare = {
-      source: source, showWage: false, /* 默认隐藏，每次进入重置 */
+      source: source, format: format === 'excel' ? 'excel' : 'pdf',
+      fromFormat: !!(currentScreen && currentScreen.type === 'doc-format'),
+      showWage: false, /* 默认隐藏，每次进入重置 */
       year: defY, selected: [monthKey(defY, defM)],
       merge: true, quick: (defY === now.getFullYear() && defM === now.getMonth() + 1) ? 'month' : ''
     };
-    pushScreen({ type: 'pdf-share', source: source });
+    pushScreen({ type: 'pdf-share', source: source, format: pdfShare.format });
   }
   renderPdfShare();
 }
@@ -336,17 +871,18 @@ function renderPdfShare() {
     months += '<button class="ps-month' + (on ? ' on' : '') + '" data-act="pdfshare-month" data-v="' + k + '"'
       + (future ? ' disabled' : '') + '>' + m + '月</button>';
   }
+  var fmtLab = pdfShare.format === 'excel' ? 'Excel' : 'PDF';
   var summary = keys.length
     ? '已选 <b>' + esc(monthsLabel(keys)) + '</b><br>共 ' + keys.length + ' 个月 · 上班 '
       + fmtNum(t.gong) + ' 个工 · 加班 ' + fmtNum(t.ot) + ' 小时<br>'
       + (pdfShare.showWage
-        ? '工资合计 <b>¥' + fmtMoney(t.wage) + '</b> · PDF 带每日工资'
-        : 'PDF 只显示上班和加班，不含工资')
+        ? '工资合计 <b>¥' + fmtMoney(t.wage) + '</b> · ' + fmtLab + ' 带每日工资'
+        : fmtLab + ' 只显示上班和加班，不含工资')
     : '还没选月份，点上方月份勾选';
   $('#overlay').innerHTML =
     '<div class="ov-head"><div class="ov-title-row">'
     + '<button class="back-btn" data-act="close-overlay" aria-label="返回">‹</button>'
-    + '<div class="title ps-title">生成 PDF</div>'
+    + '<div class="title ps-title">生成 ' + fmtLab + '</div>'
     + '<div class="ps-wage-toggle">'
     + wageBtn('show', pdfShare.showWage ? '👁 显示工资' : '显示', pdfShare.showWage)
     + wageBtn('hide', pdfShare.showWage ? '隐藏' : '🙈 隐藏工资', !pdfShare.showWage)
@@ -358,408 +894,3 @@ function renderPdfShare() {
     + '<div class="ps-yearrow"><button class="ps-year-nav" data-act="pdfshare-year" data-v="-1" aria-label="上一年">‹</button>'
     + '<span>' + pdfShare.year + '年</span>'
     + '<button class="ps-year-nav" data-act="pdfshare-year" data-v="1" aria-label="下一年"'
-    + (pdfShare.year >= now.getFullYear() ? ' disabled' : '') + '>›</button></div>'
-    + '<div class="ps-months">' + months + '</div>'
-    + '<div class="ps-range">' + summary + '</div>'
-    + '<div class="ps-seg">'
-    + '<button class="' + (pdfShare.merge ? 'on' : '') + '" data-act="pdfshare-merge" data-v="merge">合并成一份 PDF</button>'
-    + '<button class="' + (!pdfShare.merge ? 'on' : '') + '" data-act="pdfshare-merge" data-v="per">每月一份 PDF</button>'
-    + '</div>'
-    + '<button class="btn-primary ps-gen" data-act="pdfshare-gen"' + (keys.length ? '' : ' disabled') + '>'
-    + (keys.length ? '生成 PDF 并分享' : '先选月份') + '</button>'
-    + '</div>'
-    + '<div class="ps-note">点快捷自动勾选，也可再手动增减月份；跨年选择自动保留<br>'
-    + (pdfShare.showWage ? '切换右上角「隐藏」，PDF 不带任何工资金额'
-      : '隐藏态全程不出现金额，备注里的金额也会去掉') + '</div>'
-    + '</div></div>';
-  $('#overlay').classList.add('show'); animateOverlayIfPending();
-  ui.overlay = 'pdf-share';
-  var nb = $('#overlay .ov-body');
-  if (nb && scroll) nb.scrollTop = scroll;
-}
-function sharePdfFiles(files) {
-  if (files.length === 1 && window.AndroidBridge && AndroidBridge.sharePdf) {
-    AndroidBridge.sharePdf(files[0].name, files[0].base64);
-  } else if (window.AndroidBridge && AndroidBridge.sharePdfs) {
-    AndroidBridge.sharePdfs(JSON.stringify(files));
-  } else if (window.AndroidBridge && AndroidBridge.sharePdf) {
-    files.forEach(function (f) { AndroidBridge.sharePdf(f.name, f.base64); });
-  } else {
-    files.forEach(function (f, idx) {
-      setTimeout(function () {
-        var bin = atob(f.base64), bytes = new Uint8Array(bin.length);
-        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        var a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-        a.download = f.name; a.click();
-        setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
-      }, idx * 350);
-    });
-  }
-}
-function generatePdfShare() {
-  if (pdfShareGenerating) return;
-  var keys = sortMonthKeys(pdfShare.selected);
-  if (!keys.length) { toast('先选月份'); return; }
-  var scope = pdfScopeFor(pdfShare.source);
-  var showWage = pdfShare.showWage, merge = pdfShare.merge;
-  pdfShareGenerating = true;
-  popOverlay(); /* 生成后回原页，系统分享窗随后弹出 */
-  var reports = merge
-    ? [buildMergedReport(showWage, keys, scope)]
-    : keys.map(function (k) {
-        var p = parseMonthKey(k); return buildMonthReport(showWage, scope, p[0], p[1]);
-      });
-  var files = [], failures = [];
-  function step(i) {
-    if (i >= reports.length) { finish(); return; }
-    toast(reports.length > 1
-      ? '正在生成 ' + (i + 1) + '/' + reports.length + '：' + reports[i].filename
-      : '正在生成 PDF…');
-    setTimeout(function () {
-      try {
-        files.push({ name: reports[i].filename,
-          base64: bytesToBase64(generatePdfBytes(reports[i])) });
-      } catch (e) { failures.push(reports[i].filename); }
-      step(i + 1);
-    }, 30);
-  }
-  function finish() {
-    pdfShareGenerating = false;
-    if (files.length) {
-      try { sharePdfFiles(files); } catch (e) { failures.push('分享'); }
-    }
-    if (files.length > 1 || failures.length) {
-      toast(files.length
-        ? '已生成 ' + files.length + ' 份 PDF' + (failures.length ? '，失败：' + failures.join('、') : '')
-        : 'PDF 生成失败：' + failures.join('、'));
-    }
-  }
-  step(0);
-}
-/* 供 UI 测试生成样例 PDF 验证 */
-window.__jigongPdf = {
-  buildCalendarReport: buildCalendarReport, buildStatsReport: buildStatsReport,
-  buildWorkerReport: buildWorkerReport, buildWorkerReportFor: buildWorkerReportFor,
-  generatePdfBytes: generatePdfBytes, drawReportPages: drawReportPages, pdfColumns: pdfColumns,
-  buildMonthReport: buildMonthReport, buildMergedReport: buildMergedReport, pdfScopeFor: pdfScopeFor,
-  bytesToBase64: bytesToBase64
-};
-
-/* ================= 主页面渲染 ================= */
-function render(dir) {
-  renderTabbar();
-  var page = $('#page');
-  if (ui.tab === 'calendar') page.innerHTML = viewCalendar();
-  else if (ui.tab === 'stats') page.innerHTML = viewStats();
-  else if (ui.tab === 'projects') page.innerHTML = viewProjects();
-  else page.innerHTML = viewMine();
-  bindPage();
-  page.scrollTop = 0;
-  if (dir) { /* 切页方向滑动：去右边 tab 新页从右入，去左边从左入 */
-    slideEl(page, dir > 0 ? 36 : -36, 260);
-    window.__lastPageAnim = { type: 'tab', dir: dir, at: Date.now() };
-  }
-}
-var TAB_ICONS = {
-  calendar: '<rect x="3.5" y="5" width="17" height="16" rx="3.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'
-    + '<path d="M7.5 14h.01M12 14h.01M16.5 14h.01M7.5 17.5h.01M12 17.5h.01"/>',
-  stats: '<path d="M4 20.5h16"/><path d="M7 20.5v-6M12 20.5V6M17 20.5v-9"/>',
-  projects: '<path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h4l2.2 2.6H18a2.5 2.5 0 0 1 2.5 2.5v7.4A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.5z"/>',
-  mine: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c1.2-3.4 3.9-5 7-5s5.8 1.6 7 5"/>'
-};
-var lastTabIdx = -1;
-/* 底栏 DOM 只建一次、之后原地更新选中态：每次 render 重建 innerHTML 会让
-   透镜/高亮胶囊的动画状态丢失、rAF 回调指向已销毁节点，真机上表现为
-   气泡残留、高亮停在旧 tab、切页重影。常驻 DOM 后这些状态始终一致。 */
-function renderTabbar() {
-  var tabs = [['calendar', '日历'], ['stats', '统计'], ['projects', '项目'], ['mine', '我的']];
-  var idx = 0;
-  tabs.forEach(function (t, i) { if (ui.tab === t[0]) idx = i; });
-  var bar = $('#tabbar');
-  if (!bar.querySelector('.tab-pill')) {
-    bar.innerHTML =
-      '<div class="tab-pill"><div class="tab-glider"></div>'
-      + '<div class="tab-lens"><div class="lens-clone">'
-      + tabs.map(function (t) {
-          return '<div class="clone-btn" data-tab="' + t[0] + '" aria-hidden="true">'
-            + '<svg viewBox="0 0 24 24" aria-hidden="true">' + TAB_ICONS[t[0]] + '</svg>'
-            + '<span>' + t[1] + '</span></div>';
-        }).join('')
-      + '</div></div>'
-      + tabs.map(function (t) {
-          return '<button data-act="tab" data-tab="' + t[0] + '" aria-label="' + t[1] + '" class="tab-btn">'
-            + '<svg viewBox="0 0 24 24" aria-hidden="true">' + TAB_ICONS[t[0]] + '</svg>'
-            + '<span>' + t[1] + '</span></button>';
-        }).join('')
-      + '</div>'
-      + '<button class="plus" data-act="quick-add" aria-label="记一笔">'
-      + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>';
-    var g0 = bar.querySelector('.tab-glider');
-    g0.style.transition = 'none';
-    g0.style.transform = 'translateX(' + (idx * 100) + '%)';
-    void g0.offsetWidth;
-    g0.style.transition = '';
-  }
-  bar.querySelectorAll('.tab-btn').forEach(function (b, i) {
-    b.classList.toggle('on', i === idx);
-  });
-  /* 拖动中高亮胶囊由透镜独占（CSS 隐藏），这里只同步位置不抢显示；
-     非拖动时胶囊滑到当前 tab（点按切换的滑动动画） */
-  var glider = bar.querySelector('.tab-glider');
-  if (glider) glider.style.transform = 'translateX(' + (idx * 100) + '%)';
-  lastTabIdx = idx;
-}
-
-/* ---------- 底栏拖动玻璃透镜 ----------
-   按住胶囊横拖：透镜气泡弹簧跟随手指，覆盖的 tab 放大变蓝，高亮胶囊吸附，
-   跨 tab 轻震；松手切换到手指所在 tab，拖回原 tab 不切换；点按照旧。
-   只拦截胶囊区域（touch-action:none），加号不参与。 */
-var TAB_ORDER = ['calendar', 'stats', 'projects', 'mine'];
-var lensDrag = null, suppressTabClickUntil = 0;
-/* 大透镜放大镜状态：cx=透镜中心(相对胶囊左缘)，弹簧跟随手指目标 tx；
-   s=出现/收缩缩放，op=不透明度，stretch=液态拉伸，mode: drag|release */
-var LENS_MAG = 1.35;
-var lensAnim = { cx: 0, vx: 0, tx: 0, s: 0.6, vs: 0, ts: 0.6, op: 0, top: 0,
-  stretch: 1, raf: 0, lastT: 0, mode: '', W: 98, H: 72, tabW: 75, releaseAt: 0 };
-function lensRender() {
-  var lens = $('#tabbar .tab-lens');
-  if (!lens) return;
-  var a = lensAnim;
-  var sx = a.s * a.stretch, sy = a.s * (2 - a.stretch) * 0.5 + a.s * 0.5;
-  lens.style.transform = 'translateX(' + (a.cx - a.W / 2).toFixed(1) + 'px) scale('
-    + sx.toFixed(3) + ',' + sy.toFixed(3) + ')';
-  lens.style.opacity = a.op.toFixed(3);
-  /* 克隆层同步：原 tab 行坐标 p 映射到透镜内 t + MAG*p（等比放大不变形），
-     透镜中心对准的原位置 (cx-5, 27) 恰落在椭圆中心，真放大镜 */
-  var clone = lens.querySelector('.lens-clone');
-  if (clone) {
-    var tx = a.W / 2 - LENS_MAG * (a.cx - 5);
-    var ty = a.H / 2 - LENS_MAG * 27;
-    clone.style.transform = 'translate(' + tx.toFixed(1) + 'px,' + ty.toFixed(1)
-      + 'px) scale(' + LENS_MAG + ')';
-  }
-}
-function lensLoop(t) {
-  var a = lensAnim;
-  var dt = Math.min(0.032, Math.max(0.001, (t - (a.lastT || t)) / 1000));
-  a.lastT = t;
-  /* 弹簧积分：位置刚度/阻尼调到轻微滞后+回弹不飘；缩放更弹（overshoot） */
-  var ax = 210 * (a.tx - a.cx) - 24 * a.vx;
-  a.vx += ax * dt; a.cx += a.vx * dt;
-  var as = 320 * (a.ts - a.s) - 21 * a.vs;
-  a.vs += as * dt; a.s += a.vs * dt;
-  a.op += (a.top - a.op) * Math.min(1, dt * 22);
-  /* 液态拉伸：在基础椭圆（宽高比约 1.36）上叠加，快速拖最高约 1.55，
-     停下回弹到基础椭圆 */
-  var targetStretch = 1 + Math.min(0.09, Math.abs(a.vx) / 3200);
-  a.stretch += (targetStretch - a.stretch) * Math.min(1, dt * 14);
-  lensRender();
-  var settled = Math.abs(a.tx - a.cx) < 0.4 && Math.abs(a.vx) < 8
-    && Math.abs(a.ts - a.s) < 0.01 && Math.abs(a.top - a.op) < 0.02;
-  if (a.mode === 'release'
-      && ((a.s < 0.72 && a.op < 0.25) || t - a.releaseAt > 300)) {
-    lensFinalHide();
-    return;
-  }
-  if (!settled || a.mode === 'drag') {
-    a.raf = requestAnimationFrame(lensLoop);
-  } else { a.raf = 0; a.lastT = 0; }
-}
-function lensKick() {
-  if (!lensAnim.raf) { lensAnim.lastT = 0; lensAnim.raf = requestAnimationFrame(lensLoop); }
-}
-function lensIdxAt(drag, clientX) {
-  var rel = clientX - drag.rect.left - 5;
-  var idx = Math.floor(rel / drag.tabW);
-  return Math.max(0, Math.min(3, idx));
-}
-function lensApplyIdx(drag, idx, vibrateIt) {
-  if (drag.idx === idx) return;
-  drag.idx = idx;
-  document.querySelectorAll('#tabbar .tab-btn')
-    .forEach(function (b, i) { b.classList.toggle('lens-on', i === idx); });
-  document.querySelectorAll('#tabbar .lens-clone .clone-btn')
-    .forEach(function (b, i) { b.classList.toggle('on', i === idx); });
-  if (vibrateIt) { try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) {} }
-}
-function lensCenterClamped(drag, clientX) {
-  var center = clientX - drag.rect.left;
-  return Math.max(5 + drag.tabW / 2, Math.min(5 + drag.tabW * 3.5, center));
-}
-function lensMoveTo(drag, clientX) {
-  lensAnim.tx = lensCenterClamped(drag, clientX);
-  lensKick();
-}
-/* 彻底清理：visibility hidden + opacity 0，绝不残留 */
-function lensFinalHide() {
-  var a = lensAnim;
-  a.raf = 0; a.lastT = 0; a.mode = ''; a.op = 0; a.top = 0; a.s = 0.6; a.ts = 0.6;
-  a.vx = 0; a.vs = 0; a.stretch = 1;
-  var lens = $('#tabbar .tab-lens');
-  if (lens) { lens.classList.remove('show'); lens.style.opacity = '0'; }
-  document.querySelectorAll('#tabbar .tab-btn.lens-on')
-    .forEach(function (b) { b.classList.remove('lens-on'); });
-  document.querySelectorAll('#tabbar .lens-clone .clone-btn.on')
-    .forEach(function (b) { b.classList.remove('on'); });
-  var bar = $('#tabbar'); if (bar) bar.classList.remove('dragging');
-}
-/* 松手：透镜吸附到落点 tab 中心并回弹收缩消失，高亮胶囊淡入接替 */
-function lensRelease(targetIdx) {
-  var a = lensAnim;
-  a.mode = 'release';
-  a.releaseAt = performance.now();
-  a.tx = 5 + a.tabW * (targetIdx + 0.5);
-  a.ts = 0.68; a.top = 0;
-  var bar = $('#tabbar'); if (bar) bar.classList.remove('dragging');
-  lensKick();
-}
-function initTabbarDrag() {
-  var bar = $('#tabbar');
-  bar.addEventListener('pointerdown', function (ev) {
-    var pill = ev.target.closest ? ev.target.closest('.tab-pill') : null;
-    if (!pill || lensDrag) return;
-    var rect = pill.getBoundingClientRect();
-    var tabW = (rect.width - 10) / 4;
-    lensDrag = {
-      id: ev.pointerId, startX: ev.clientX, moved: false, idx: -1,
-      rect: rect, tabW: tabW, pill: pill
-    };
-    /* 按下不立即出透镜：点按不闪，确认横拖（>8px）后才弹性放大出现；
-       也不立即捕获指针，避免点按 click 被重定向到胶囊而失效。 */
-  });
-  bar.addEventListener('pointermove', function (ev) {
-    if (!lensDrag || ev.pointerId !== lensDrag.id) return;
-    if (!lensDrag.moved) {
-      if (Math.abs(ev.clientX - lensDrag.startX) <= 8) return;
-      lensDrag.moved = true;
-      try { lensDrag.pill.setPointerCapture(ev.pointerId); } catch (e) {}
-      bar.classList.add('dragging'); /* 隐藏高亮胶囊，透镜独占高亮 */
-      var lens = lensDrag.pill.querySelector('.tab-lens');
-      var a = lensAnim;
-      /* 横向椭圆（412 宽约 98×72，360 宽等比约 86×63，宽高比约 1.36），
-         高只略超胶囊，宽约覆盖一个多 tab */
-      a.W = Math.round(Math.max(86, Math.min(100, lensDrag.tabW * 1.31)));
-      a.H = Math.round(Math.max(63, Math.min(74, lensDrag.tabW * 0.96)));
-      a.tabW = lensDrag.tabW;
-      a.mode = 'drag';
-      a.cx = a.tx = lensCenterClamped(lensDrag, ev.clientX);
-      a.vx = 0; a.s = 0.6; a.vs = 0; a.ts = 1; a.op = 0; a.top = 1; a.stretch = 1;
-      if (lens) {
-        lens.style.width = a.W + 'px';
-        lens.style.height = a.H + 'px';
-        lens.style.top = ((lensDrag.rect.height - a.H) / 2) + 'px';
-        var clone = lens.querySelector('.lens-clone');
-        if (clone) clone.style.width = (lensDrag.tabW * 4) + 'px';
-        lens.classList.add('show');
-      }
-      lensRender();
-      lensDrag.idx = -1;
-      lensKick();
-    }
-    lensMoveTo(lensDrag, ev.clientX);
-    lensApplyIdx(lensDrag, lensIdxAt(lensDrag, ev.clientX), true);
-  });
-  function endDrag(ev, cancelled) {
-    if (!lensDrag || ev.pointerId !== lensDrag.id) return;
-    var drag = lensDrag; lensDrag = null;
-    if (!drag.moved) return; /* 点按：交给 click 切换，全程无透镜 */
-    suppressTabClickUntil = Date.now() + 500;
-    var targetTab = TAB_ORDER[drag.idx];
-    var landIdx = (cancelled || !targetTab) ? TAB_ORDER.indexOf(ui.tab) : drag.idx;
-    /* 高亮胶囊先瞬移到落点（禁过渡），透镜收缩落位时淡入接替 */
-    var glider = $('#tabbar .tab-glider');
-    if (glider) {
-      glider.style.transition = 'none';
-      glider.style.transform = 'translateX(' + (landIdx * 100) + '%)';
-      void glider.offsetWidth;
-      glider.style.transition = '';
-    }
-    lensRelease(landIdx);
-    /* 松手立即切页（无重影窗口）；render 只换页面内容、原地更新底栏选中态 */
-    if (!cancelled && targetTab && targetTab !== ui.tab) goTab(targetTab);
-    else renderTabbar(); /* 拖回原位/取消：高亮胶囊回原 tab */
-  }
-  bar.addEventListener('pointerup', function (ev) { endDrag(ev, false); });
-  bar.addEventListener('pointercancel', function (ev) { endDrag(ev, true); });
-  bar.addEventListener('contextmenu', function (ev) {
-    if (ev.target.closest && ev.target.closest('.tab-pill')) ev.preventDefault();
-  });
-}
-
-/* ---------- 日历页 ---------- */
-function viewCalendar() {
-  var y = ui.calY, m = ui.calM, today = new Date();
-  var range = monthRange(y, m);
-  var cp = calProject();
-  var sum = summarize(state.records, state.projects,
-    { range: range, projectId: cp ? cp.id : null, personalOnly: state.role !== 'leader' });
-  var gong = round2(sum.dian.gong + sum.bao.gong), ot = round2(sum.dian.ot + sum.bao.ot);
-  var hasRec = sum.wage > 0 || sum.liang.count > 0 || gong > 0;
-  /* 每日标记：工钱（蓝）/ 休息红「休」/ 加班时长（橙，隐藏金额时仍显示）。
-     两行标记槽位始终预留，格高统一、切月不跳动。 */
-  var marks = calDayMarks(state.records, range, cp ? cp.id : null, null, state.role !== 'leader');
-  hasRec = hasRec || Object.keys(marks).some(function (k) { return marks[k].rest; });
-  var first = new Date(y, m - 1, 1);
-  var lead = (first.getDay() + 6) % 7; /* 周一开头 */
-  var days = new Date(y, m, 0).getDate();
-  var cells = '';
-  for (var i = 0; i < lead; i++) cells += '<div></div>';
-  for (var d = 1; d <= days; d++) {
-    var dt = new Date(y, m - 1, d), ds = dateStr(dt), isToday = ds === todayStr();
-    var mk = marks[ds] || { amt: 0, rest: false, ot: 0, jie: false };
-    var line1 = mk.amt ? '<span class="mark">¥' + money(mk.amt) + '</span>'
-      : mk.rest ? '<span class="mark rest">休</span>' : '<span class="mark"></span>';
-    var line2;
-    if (mk.ot > 0 && mk.amt && mk.rest)
-      line2 = '<span class="mark ot combo"><span class="rest-word">休</span>' + otLabel(mk.ot) + '</span>';
-    else if (mk.ot > 0)
-      line2 = '<span class="mark ot' + (String(mk.ot).indexOf('.') >= 0 ? ' small' : '') + '">' + otLabel(mk.ot) + '</span>';
-    else if (mk.amt && mk.rest) line2 = '<span class="mark rest">休</span>';
-    else line2 = '<span class="mark ot"></span>';
-    cells += '<button class="cal-day' + (isToday ? ' today' : '') + (dt.getDay() === 0 ? ' sun' : '') + '" data-act="cal-day" data-date="' + ds + '">'
-      + (mk.jie ? '<span class="jie-dot" title="借支"></span>' : '')
-      + '<span class="d">' + (isToday ? '今' : d) + '</span>'
-      + '<span class="lunar">' + lunarText(dt) + '</span>'
-      + line1 + line2
-      + '</button>';
-  }
-  var isCurMonth = (y === today.getFullYear() && m === today.getMonth() + 1);
-  return '<div class="ind-cal">'
-  + '<div class="page-head ind-head"><div class="hazard" aria-hidden="true"></div>'
-  +   '<div class="export-row ind-row"><span class="ind-badge">项目记工</span>'
-  +     '<button class="share-btn" data-act="share-month" aria-label="导出 PDF"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></span>导出 PDF</button></div>'
-  +   '<div class="cal-head month-row ind-month">'
-  +     '<button class="ym" data-act="cal-ym">' + y + '年<span class="ym-m">' + m + '月</span><span class="caret">▼</span></button>'
-  +     '<span class="navs"><button class="nav-m" data-act="cal-prev">‹ 上月</button>'
-  +     '<button class="nav-m" data-act="cal-next"' + (isCurMonth ? ' disabled' : '') + '>下月 ›</button></span>'
-  +   '</div>'
-  + '</div>'
-  + '<div class="cal-proj-row"><button class="cal-proj-btn" data-act="cal-proj">'
-  +   '<span class="lab">查看项目</span><span class="nm">' + (cp ? esc(cp.name) : '全部项目') + '</span>'
-  +   '<span class="cal-proj-switch">切换 ▾</span></button></div>'
-  + '<div class="blue-wrap"><div class="blue-card">'
-  +   '<div><div class="lab">本月工钱 (元) <button class="eye-btn" style="color:#d8d2c6" data-act="toggle-eye">' + (state.hideMoney ? '🙈' : '👁') + '</button></div>'
-  +   '<div class="amt">' + money(sum.wage) + '</div>'
-  +   '<div class="ind-tip">' + (cp ? '「' + esc(cp.name) + '」' : '')
-  +   (hasRec ? '本月已记工，点击日期查看或补记' : '本月还未记工')
-  +   '<button class="set-pill" data-act="goto-projects">⚙ 设置</button></div></div>'
-  +   '<div class="side">上班 <b>' + fmtNum(gong) + '</b> 个工<br>加班 <b>' + fmtNum(ot) + '</b> 小时<br>工量 <b>' + sum.liang.count + '</b> 笔</div>'
-  + '</div></div>'
-  + '<div class="cal-grid"><div class="cal-week"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div>'
-  + '<div class="cal-days">' + cells + '</div></div></div>';
-}
-
-/* ---------- 统计页 ---------- */
-function statsRangeLabel() {
-  var r = presetRange(ui.statsPreset, new Date());
-  if (!r) return '全部时间';
-  function f(s) { return s.slice(2, 4) + '.' + s.slice(5, 7) + '.' + s.slice(8, 10); }
-  return f(r[0]) + ' 至 ' + f(r[1]);
-}
-function currentStats() {
-  return summarize(state.records, state.projects, {
-    range: presetRange(ui.statsPreset, new Date()),
-    kind: ui.statsKind || null, projectType: ui.statsProjType || null,
-    projectId: (ui.statsProjId && projById(ui.statsProjId)) ? ui.statsProjId : null,
-    worker: state.role === 'leader' ? (ui.statsWorker || null) : null,

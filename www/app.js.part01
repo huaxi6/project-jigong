@@ -53,7 +53,7 @@ function mixDark(hex, ratio) {
   }).join('');
 }
 function themeVars(theme, dark) {
-  var t = themeById(theme && theme.id ? theme.id : theme);
+  var t = (theme && theme.primary) ? theme : themeById(theme && theme.id ? theme.id : theme);
   /* 深灰黑主题在深色下提亮主色，否则按钮/选中态与底色糊成一片 */
   var primary = (dark && t.id === 'black') ? '#8a939e' : t.primary;
   var darkC = (dark && t.id === 'black') ? '#6b7480' : t.dark;
@@ -384,7 +384,7 @@ function dailyRows(records, projects, opt) {
     return byDate[date] || (byDate[date] = {
       date: date, weekday: weekdayOf(date), gong: 0, ot: 0, wage: 0,
       jie: 0, jiesuan: 0, liangCount: 0, liangAmt: 0,
-      hasWork: false, hasWage: false, rest: false, notes: [], notesHidden: [], projects: []
+      hasWork: false, hasWage: false, rest: false, notes: [], notesHidden: [], projects: [], kinds: []
     });
   }
   (records || []).slice()
@@ -399,6 +399,8 @@ function dailyRows(records, projects, opt) {
       if (!inRange(r.date, opt.range)) return;
       var row = rowOf(r.date);
       if (proj && row.projects.indexOf(proj.name) < 0) row.projects.push(proj.name);
+      if ((r.kind === 'dian' || r.kind === 'bao' || r.kind === 'liang' || r.kind === 'jiesuan')
+        && row.kinds.indexOf(KIND_LABEL[r.kind]) < 0) row.kinds.push(KIND_LABEL[r.kind]);
       if (r.kind === 'dian' || r.kind === 'bao') {
         row.gong += num(r.workGong); row.ot += num(r.otHours);
         row.wage += num(r.amount); row.hasWork = true; row.hasWage = true;
@@ -519,263 +521,344 @@ function buildPdfFromJpegs(images) {
 }
 
 
-/* ---------- GitHub 更新检查（纯函数） ---------- */
-var GITHUB_REPO = 'huaxi6/project-jigong';
-var APP_VERSION = '1.0.50'; /* v1.0.50 统计/项目方案一工业黑卡重构（直接 APK+IPA，不发布 GitHub Release） */
-function parseVersion(v) {
-  var m = String(v == null ? '' : v).trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+/* ================= Excel 导出（v1.0.56 安卓首发、v1.0.58 双系统，方案二清爽蓝） =================
+   真 .xlsx（OOXML + ZIP 存储封装，纯函数无依赖）：白底、蓝色表头白字、
+   浅蓝交替行、汇总卡、合计公式、冻结表头、筛选、横向打印适配。
+   金额/个工/加班为数值单元格；隐藏工资版无金额列与金额汇总。 */
+function xmlEsc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
-function compareVersion(a, b) { /* a>b 返回 1，a<b 返回 -1，相等 0，无法解析 0 */
-  var pa = parseVersion(a), pb = parseVersion(b);
-  if (!pa || !pb) return 0;
-  for (var i = 0; i < 3; i++) { if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1; }
-  return 0;
-}
-function pickReleaseAsset(release, platform) {
-  var assets = (release && release.assets) || [];
-  var ext = platform === 'ios' ? '.ipa' : '.apk';
-  for (var i = 0; i < assets.length; i++) {
-    var name = String(assets[i].name || '').toLowerCase();
-    if (name.slice(-ext.length) === ext && assets[i].browser_download_url) return assets[i];
+function utf8Bytes(str) {
+  var out = [], s = String(str);
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i);
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      var c2 = s.charCodeAt(++i);
+      var cp = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);
+      out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f),
+        0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    } else out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
   }
-  return null;
+  return new Uint8Array(out);
 }
-function parseGithubRelease(release, platform) {
-  if (!release || release.draft) return null;
-  var version = String(release.tag_name || '').replace(/^v/i, '');
-  if (!parseVersion(version)) return null;
-  var asset = pickReleaseAsset(release, platform);
-  return {
-    version: version,
-    notes: String(release.body || '').trim(),
-    pageUrl: release.html_url || ('https://github.com/' + GITHUB_REPO + '/releases'),
-    downloadUrl: asset ? asset.browser_download_url : '',
-    assetName: asset ? asset.name : '',
-    size: asset ? (Number(asset.size) || 0) : 0
-  };
+var CRC_TABLE = null;
+function crc32(bytes) {
+  if (!CRC_TABLE) {
+    CRC_TABLE = [];
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      CRC_TABLE[n] = c >>> 0;
+    }
+  }
+  var crc = 0xffffffff;
+  for (var i = 0; i < bytes.length; i++)
+    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
 }
-
-/* 更新日志条目解析：【新增/优化/修复】标签 + 文本 */
-function parseChangelogItems(notes) {
-  return String(notes || '').split(/\n+/).map(function (s) { return s.trim(); })
-    .filter(function (s) { return s && !/^v\d+\.\d+\.\d+/.test(s); })
-    .map(function (s) {
-      var m = s.match(/^【([^】]+)】\s*(.*)$/);
-      var tag = m ? m[1] : '';
-      var cls = tag === '新增' ? 'add' : tag === '优化' || tag === '适配' || tag === '更名' ? 'opt'
-        : tag === '修复' ? 'fix' : 'other';
-      return { tag: tag || '更新', cls: cls, text: m ? m[2] : s };
-    });
-}
-function parseChangelogHistory(text) {
-  var groups = [], cur = null;
-  String(text || '').split(/\n/).forEach(function (line) {
-    var m = line.trim().match(/^v(\d+\.\d+\.\d+)（([^）]*)）$/);
-    if (m) { cur = { version: m[1], date: m[2], items: [] }; groups.push(cur); }
-    else if (cur && line.trim()) cur.items.push(parseChangelogItems(line)[0]);
+/* ZIP 存储（不压缩）封装：entries=[{name, data:Uint8Array}] */
+function buildZipStored(entries) {
+  var chunks = [], length = 0, central = [];
+  function push(b) { chunks.push(b); length += b.length; }
+  function u16(v) { return new Uint8Array([v & 0xff, (v >> 8) & 0xff]); }
+  function u32(v) {
+    return new Uint8Array([v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff]);
+  }
+  entries.forEach(function (e) {
+    var nameB = utf8Bytes(e.name), crc = crc32(e.data), offset = length;
+    push(u32(0x04034b50)); push(u16(20)); push(u16(0x0800)); push(u16(0));
+    push(u16(0)); push(u16(0x21)); /* 1980-01-01 */
+    push(u32(crc)); push(u32(e.data.length)); push(u32(e.data.length));
+    push(u16(nameB.length)); push(u16(0)); push(nameB); push(e.data);
+    central.push({ nameB: nameB, crc: crc, size: e.data.length, offset: offset });
   });
-  return groups;
-}
-/* 更新日志只显示当前版本（v1.0.43）：按版本号过滤，找不到当前版时退回最新一条，绝不带出旧版本 */
-function currentChangelogGroups(text, cur) {
-  var groups = parseChangelogHistory(text);
-  var mine = groups.filter(function (g) { return g.version === cur; });
-  if (mine.length) return mine.slice(0, 1);
-  return groups.slice(0, 1);
-}
-/* 未来日期拦截（v1.0.43）：ds/today 均为 YYYY-MM-DD，字符串比较即日期比较 */
-function isFutureDate(ds, today) {
-  return !!ds && !!today && String(ds) > String(today);
-}
-function fmtBytes(n) {
-  n = Number(n) || 0;
-  if (n < 1024) return Math.round(n) + ' B';
-  if (n < 1024 * 1024) return Math.round(n / 1024) + ' KB';
-  return (n / 1048576).toFixed(1).replace(/\.0$/, '') + ' MB';
-}
-function shouldPromptUpdate(current, latest, snooze, today) {
-  if (!latest || compareVersion(latest.version, current) <= 0) return false;
-  if (snooze && snooze.version === latest.version && snooze.date === today) return false;
-  return true;
-}
-
-/* 自定义备份位置显示名：任意路径优先，其次备份文件（含父文件夹名），其次文件夹 URI */
-function backupPlaceLabelFor(s) {
-  if (!s) return '下载文件夹';
-  if (s.backupDirPath) return s.backupDirPath + '/记工自动备份.json';
-  if (s.backupFileUri) return s.backupFileName || '记工自动备份.json';
-  if (s.backupDirUri) return (s.backupDirName || '自定义文件夹') + ' / 记工自动备份.json';
-  return '下载文件夹 / 记工自动备份.json';
-}
-/* 自定义备份失效提示（v1.0.26）：带真实原因，不再黑盒报「失效」 */
-function backupFailHint(reason) {
-  var r = String(reason || '').trim().replace(/，请重新选择备份文件夹$/, '');
-  return '自定义位置失效' + (r ? '：' + r : '') + '，请点「备份位置」重新选择备份文件夹';
-}
-/* 我的页「备份设置」入口副文案：只显示上次自动备份时间（v1.0.31） */
-function backupEntrySubText(meta) {
-  if (!meta || !meta.lastAutoBackupAt) return '尚未自动备份';
-  var d = new Date(meta.lastAutoBackupAt);
-  var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
-  return (meta.lastAutoBackupOk ? '上次自动备份 ' : '上次自动备份失败 ')
-    + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
-}
-/* 用户须知首次同意（v1.0.39）：只有全新安装（本地无任何旧数据）且未同意过才弹；
-   已安装/覆盖更新（已有数据）视为已同意，永不弹 */
-function shouldShowNotice(hasExistingData, agreed) {
-  return !hasExistingData && !agreed;
-}
-/* iOS v1.0.28 起删除自定义备份位置：只用默认本机 Documents，
-   旧版选过的位置一律清除（安卓不受影响，任意位置保留） */
-function clearCustomBackupForIos(s, isIos) {
-  if (!s || !isIos) return false;
-  var had = !!(s.backupDirUri || s.backupDirName || s.backupFileUri || s.backupFileName || s.backupDirPath);
-  s.backupDirUri = ''; s.backupDirName = '';
-  s.backupFileUri = ''; s.backupFileName = '';
-  s.backupDirPath = '';
-  return had;
-}
-/* 状态归一化/迁移：只补缺字段与名册同步，绝不改已有项目名与记录（v1.0.23） */
-function normalizeState(s) {
-  if (!s || !Array.isArray(s.projects) || !Array.isArray(s.records)) return null;
-  if (typeof s.calProjectId !== 'string') s.calProjectId = '';
-  if (typeof s.lastProjectId !== 'string') s.lastProjectId = '';
-  if (typeof s.lastPdfShowWage !== 'boolean') s.lastPdfShowWage = null;
-  s.theme = themeById(s.theme).id;
-  s.appearance = appearanceById(s.appearance).id;
-  if (typeof s.splashEnabled !== 'boolean') s.splashEnabled = true; /* 启动动画默认开 */
-  if (typeof s.lastBatchProjectId !== 'string') s.lastBatchProjectId = '';
-  /* 自定义备份文件夹（SAF 目录 URI+显示名）；换机导入后 URI 可能失效，写入时回退下载文件夹 */
-  if (typeof s.backupDirUri !== 'string') s.backupDirUri = '';
-  if (typeof s.backupDirName !== 'string') s.backupDirName = '';
-  /* 安卓自定义备份文件 URI（v1.0.23 ACTION_CREATE_DOCUMENT 选位置建文件） */
-  if (typeof s.backupFileUri !== 'string') s.backupFileUri = '';
-  if (typeof s.backupFileName !== 'string') s.backupFileName = '';
-  /* 安卓任意文件夹路径（v1.0.24 内置浏览器选的真实路径，任意位置） */
-  if (typeof s.backupDirPath !== 'string') s.backupDirPath = '';
-  /* 工人名册（v1.0.16）：全局名册 teamWorkers[{name,note}] 与各项目 workers 名单同步；
-     旧数据只有项目内名单，迁移时并入名册（同名合并），不丢人 */
-  var roster = [], seen = {};
-  (Array.isArray(s.teamWorkers) ? s.teamWorkers : []).forEach(function (w) {
-    var name = (w && typeof w === 'object') ? String(w.name || '').trim() : String(w || '').trim();
-    if (!name || seen[name]) return;
-    seen[name] = 1;
-    roster.push({ name: name, note: (w && w.note) ? String(w.note) : '' });
+  var cdStart = length;
+  central.forEach(function (e) {
+    push(u32(0x02014b50)); push(u16(20)); push(u16(20)); push(u16(0x0800)); push(u16(0));
+    push(u16(0)); push(u16(0x21)); push(u32(e.crc)); push(u32(e.size)); push(u32(e.size));
+    push(u16(e.nameB.length)); push(u16(0)); push(u16(0)); push(u16(0)); push(u16(0));
+    push(u32(0)); push(u32(e.offset)); push(e.nameB);
   });
-  s.projects.forEach(function (proj) {
-    if (!Array.isArray(proj.workers)) proj.workers = [];
-    proj.workers = proj.workers.map(function (w) { return String(w || '').trim(); })
-      .filter(function (w, i, arr) { return w && arr.indexOf(w) === i; });
-    proj.workers.forEach(function (name) {
-      if (!seen[name]) { seen[name] = 1; roster.push({ name: name, note: '' }); }
-    });
-  });
-  s.teamWorkers = roster;
+  var cdSize = length - cdStart;
+  push(u32(0x06054b50)); push(u16(0)); push(u16(0));
+  push(u16(central.length)); push(u16(central.length));
+  push(u32(cdSize)); push(u32(cdStart)); push(u16(0));
+  var out = new Uint8Array(length), pos = 0;
+  chunks.forEach(function (c) { out.set(c, pos); pos += c.length; });
+  return out;
+}
+function xlsxSheetName(name, used) {
+  var s = String(name || '记工表').replace(/[\[\]:*?\/\\]/g, '').trim().slice(0, 31) || '记工表';
+  var base = s, i = 2;
+  while (used && used[s]) { s = (base.slice(0, 28) + '(' + i + ')').slice(0, 31); i++; }
+  if (used) used[s] = true;
   return s;
 }
-
-/* v1.0.49 农历日解析: iOS Intl zh中文历 day 返回「廿四/初一」中文数字,
-   旧 parseInt 得 NaN 致 iPhone 日历只显示单日期无农历; 安卓返回数字串同样兼容 */
-function parseLunarDayText(str) {
-  var t = String(str == null ? '' : str).trim().replace(/日$/, '');
-  var n = parseInt(t, 10);
-  if (n >= 1 && n <= 30) return n;
-  var days = ['', '初一','初二','初三','初四','初五','初六','初七','初八','初九','初十',
-    '十一','十二','十三','十四','十五','十六','十七','十八','十九','二十',
-    '廿一','廿二','廿三','廿四','廿五','廿六','廿七','廿八','廿九','三十'];
-  var i = days.indexOf(t);
-  if (i > 0) return i;
-  var alt = { '二十一':21,'二十二':22,'二十三':23,'二十四':24,'二十五':25,'二十六':26,'二十七':27,'二十八':28,'二十九':29,'卅一':31 };
-  return alt[t] || 0;
+var XLSX_STYLES_XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+  + '<numFmts count="6">'
+  + '<numFmt numFmtId="164" formatCode="m&quot;月&quot;d&quot;日&quot;"/>'
+  + '<numFmt numFmtId="165" formatCode="0.##"/>'
+  + '<numFmt numFmtId="166" formatCode="0.##&quot; 小时&quot;"/>'
+  + '<numFmt numFmtId="167" formatCode="#,##0.00"/>'
+  + '<numFmt numFmtId="168" formatCode="¥#,##0.00"/>'
+  + '<numFmt numFmtId="169" formatCode="0.##&quot; 个&quot;"/>'
+  + '</numFmts>'
+  + '<fonts count="11">'
+  + '<font><sz val="11"/><color rgb="FF222222"/><name val="Calibri"/></font>'
+  + '<font><b/><sz val="16"/><color rgb="FF123B7A"/><name val="Calibri"/></font>'
+  + '<font><sz val="10"/><color rgb="FF667085"/><name val="Calibri"/></font>'
+  + '<font><sz val="10"/><color rgb="FF667085"/><name val="Calibri"/></font>'
+  + '<font><b/><sz val="14"/><color rgb="FF123B7A"/><name val="Calibri"/></font>'
+  + '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'
+  + '<font><b/><sz val="11"/><color rgb="FFE53935"/><name val="Calibri"/></font>'
+  + '<font><sz val="11"/><color rgb="FFBBBBBB"/><name val="Calibri"/></font>'
+  + '<font><b/><sz val="11"/><color rgb="FF123B7A"/><name val="Calibri"/></font>'
+  + '<font><sz val="11"/><color rgb="FF555555"/><name val="Calibri"/></font>'
+  + '<font><sz val="11"/><color rgb="FFE5484D"/><name val="Calibri"/></font>'
+  + '</fonts>'
+  + '<fills count="8">'
+  + '<fill><patternFill patternType="none"/></fill>'
+  + '<fill><patternFill patternType="gray125"/></fill>'
+  + '<fill><patternFill patternType="solid"><fgColor rgb="FF1B6EF3"/><bgColor rgb="FF1B6EF3"/></patternFill></fill>'
+  + '<fill><patternFill patternType="solid"><fgColor rgb="FFF2F7FE"/><bgColor rgb="FFF2F7FE"/></patternFill></fill>'
+  + '<fill><patternFill patternType="solid"><fgColor rgb="FFEAF2FE"/><bgColor rgb="FFEAF2FE"/></patternFill></fill>'
+  + '<fill><patternFill patternType="solid"><fgColor rgb="FFDCE9FA"/><bgColor rgb="FFDCE9FA"/></patternFill></fill>'
+  + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor rgb="FFFFFFFF"/></patternFill></fill>'
+  + '<fill><patternFill patternType="solid"><fgColor rgb="FF1B6EF3"/><bgColor rgb="FF1B6EF3"/></patternFill></fill>'
+  + '</fills>'
+  + '<borders count="4">'
+  + '<border><left/><right/><top/><bottom/><diagonal/></border>'
+  + '<border>'
+  + '<left style="thin"><color rgb="FFD9E2F0"/></left><right style="thin"><color rgb="FFD9E2F0"/></right>'
+  + '<top style="thin"><color rgb="FFD9E2F0"/></top><bottom style="thin"><color rgb="FFD9E2F0"/></bottom><diagonal/></border>'
+  + '<border>'
+  + '<left style="thin"><color rgb="FFB9D2F5"/></left><right style="thin"><color rgb="FFB9D2F5"/></right>'
+  + '<top style="medium"><color rgb="FF1B6EF3"/></top><bottom style="thin"><color rgb="FFB9D2F5"/></bottom><diagonal/></border>'
+  + '<border>'
+  + '<left style="thin"><color rgb="FFB9D2F5"/></left><right style="thin"><color rgb="FFB9D2F5"/></right>'
+  + '<top style="medium"><color rgb="FF1B6EF3"/></top><bottom style="thin"><color rgb="FFB9D2F5"/></bottom><diagonal/></border>'
+  + '</borders>'
+  + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+  + '<cellXfs count="37">'
+  + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+  + '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"><alignment vertical="center"/></xf>'
+  + '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"><alignment vertical="center"/></xf>'
+  + '<xf numFmtId="0" fontId="0" fillId="7" borderId="0" xfId="0" applyFill="1"/>'
+  + '<xf numFmtId="0" fontId="3" fillId="4" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="169" fontId="4" fillId="4" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="166" fontId="4" fillId="4" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="168" fontId="4" fillId="4" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="0" fontId="5" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+  + '<xf numFmtId="164" fontId="0" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="164" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="164" fontId="10" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="164" fontId="10" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="0" fontId="0" fillId="6" borderId="1" xfId="0" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="0" fontId="6" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="0" fontId="6" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="0" fontId="7" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="0" fontId="7" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="165" fontId="0" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="165" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="166" fontId="0" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="166" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="167" fontId="0" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="right" vertical="center" indent="1"/></xf>'
+  + '<xf numFmtId="167" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="right" vertical="center" indent="1"/></xf>'
+  + '<xf numFmtId="0" fontId="9" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center" wrapText="1" indent="1"/></xf>'
+  + '<xf numFmtId="0" fontId="9" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center" wrapText="1" indent="1"/></xf>'
+  + '<xf numFmtId="0" fontId="8" fillId="5" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>'
+  + '<xf numFmtId="165" fontId="8" fillId="5" borderId="3" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="166" fontId="8" fillId="5" borderId="3" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="167" fontId="8" fillId="5" borderId="3" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="right" vertical="center" indent="1"/></xf>'
+  + '<xf numFmtId="0" fontId="8" fillId="5" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>'
+  + '<xf numFmtId="165" fontId="4" fillId="4" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="0" fontId="0" fillId="6" borderId="1" xfId="0" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>'
+  + '<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>'
+  + '<xf numFmtId="0" fontId="8" fillId="5" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '<xf numFmtId="167" fontId="8" fillId="5" borderId="3" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>'
+  + '</cellXfs>'
+  + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+  + '</styleSheet>';
+function colLetter(i) { /* 0-based */
+  var s = '';
+  i++;
+  while (i > 0) { var m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); }
+  return s;
 }
-
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {
-    MAX_PROJECTS: MAX_PROJECTS, KIND_LABEL: KIND_LABEL, JIE_CATS: JIE_CATS, REST_TYPES: REST_TYPES,
-    round2: round2, defaultStd: defaultStd, makeProject: makeProject,
-    workAmount: workAmount, gongFromHours: gongFromHours, liangAmount: liangAmount, workCalc: workCalc,
-    workFormulaText: workFormulaText,
-    summarize: summarize, monthRange: monthRange, presetRange: presetRange,
-    monthKey: monthKey, parseMonthKey: parseMonthKey, shiftMonthKey: shiftMonthKey,
-    sortMonthKeys: sortMonthKeys, quickMonthKeys: quickMonthKeys,
-    monthsLabel: monthsLabel, monthsFilenamePart: monthsFilenamePart,
-    canAddProject: canAddProject, fmtMoney: fmtMoney, fmtNum: fmtNum,
-    weekdayOf: weekdayOf, dailyRows: dailyRows, dailyTotals: dailyTotals, pdfOtText: pdfOtText,
-    stripMoneyText: stripMoneyText, pdfSummary: pdfSummary,
-    otLabel: otLabel, calDayMarks: calDayMarks, teamOverview: teamOverview,
-    THEMES: THEMES, themeById: themeById, themeVars: themeVars, mixWhite: mixWhite, mixDark: mixDark,
-    APPEARANCES: APPEARANCES, appearanceById: appearanceById, resolveAppearance: resolveAppearance,
-    buildPdfFromJpegs: buildPdfFromJpegs,
-    GITHUB_REPO: GITHUB_REPO, APP_VERSION: APP_VERSION, DEFAULT_PROJECT_NAME: DEFAULT_PROJECT_NAME,
-    normalizeState: normalizeState, backupPlaceLabelFor: backupPlaceLabelFor, backupFailHint: backupFailHint,
-    clearCustomBackupForIos: clearCustomBackupForIos, backupEntrySubText: backupEntrySubText,
-    shouldShowNotice: shouldShowNotice,
-    parseVersion: parseVersion, compareVersion: compareVersion,
-    pickReleaseAsset: pickReleaseAsset, parseGithubRelease: parseGithubRelease,
-    shouldPromptUpdate: shouldPromptUpdate, fmtBytes: fmtBytes,
-    parseChangelogItems: parseChangelogItems, parseChangelogHistory: parseChangelogHistory,
-    currentChangelogGroups: currentChangelogGroups, isFutureDate: isFutureDate, parseLunarDayText: parseLunarDayText
+function excelDateSerial(dateStr) {
+  var p = String(dateStr).split('-');
+  return Math.round(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2])) / 86400000) + 25569;
+}
+/* 汇总卡跨列分配：n 列分 k 卡，尽量均分 */
+function summarySpans(n, k) {
+  var out = [], base = Math.floor(n / k), rem = n - base * k;
+  for (var i = 0; i < k; i++) out.push(base + (i < rem ? 1 : 0));
+  return out;
+}
+/* 单张工作表 XML。opt: {title, subtitle, cols:[{label,w}], summary:[{label,style,value,formula}],
+   headerRow 固定第7行，dataRows: [[cell,...],...] cell={v|f, s, t:'s'|'n'}，totalCells 同，totalLabelSpan} */
+function xlsxSheetXml(opt) {
+  var n = opt.cols.length, merges = [], rowsXml = [];
+  function cellXml(col, row, cell) {
+    if (!cell) return '';
+    var ref = colLetter(col) + row, s = cell.s || 0;
+    if (cell.t === 's')
+      return '<c r="' + ref + '" s="' + s + '" t="inlineStr"><is><t xml:space="preserve">'
+        + xmlEsc(cell.v) + '</t></is></c>';
+    if (cell.f)
+      return '<c r="' + ref + '" s="' + s + '"><f>' + xmlEsc(cell.f) + '</f><v>'
+        + (cell.v == null ? 0 : cell.v) + '</v></c>';
+    if (cell.v == null) return '<c r="' + ref + '" s="' + s + '"/>';
+    return '<c r="' + ref + '" s="' + s + '"><v>' + cell.v + '</v></c>';
+  }
+  function rowXml(row, h, cells) {
+    var x = '';
+    for (var c = 0; c < n; c++) x += cellXml(c, row, cells[c]);
+    return '<row r="' + row + '" ht="' + h + '" customHeight="1">' + x + '</row>';
+  }
+  var titleCells = [{ v: opt.title, t: 's', s: 1 }];
+  merges.push('A1:' + colLetter(n - 1) + '1');
+  rowsXml.push(rowXml(1, 30, titleCells));
+  rowsXml.push(rowXml(2, 18, [{ v: opt.subtitle || '', t: 's', s: 2 }]));
+  merges.push('A2:' + colLetter(n - 1) + '2');
+  var rule = [];
+  for (var i = 0; i < n; i++) rule.push({ s: 3 });
+  rowsXml.push(rowXml(3, 5, rule));
+  var spans = summarySpans(n, opt.summary.length), col = 0;
+  var labCells = [], valCells = [];
+  opt.summary.forEach(function (it, idx) {
+    var span = spans[idx];
+    for (var j = 0; j < span; j++) {
+      labCells[col + j] = { s: 4 };
+      valCells[col + j] = { s: it.style };
+    }
+    labCells[col] = { v: it.label, t: 's', s: 4 };
+    valCells[col] = { v: it.value, f: it.formula, s: it.style };
+    if (span > 1) {
+      merges.push(colLetter(col) + '4:' + colLetter(col + span - 1) + '4');
+      merges.push(colLetter(col) + '5:' + colLetter(col + span - 1) + '5');
+    }
+    col += span;
+  });
+  rowsXml.push(rowXml(4, 20, labCells));
+  rowsXml.push(rowXml(5, 28, valCells));
+  rowsXml.push(rowXml(6, 8, []));
+  rowsXml.push(rowXml(7, 24, opt.cols.map(function (c) { return { v: c.label, t: 's', s: 8 }; })));
+  opt.dataRows.forEach(function (cells, ri) { rowsXml.push(rowXml(8 + ri, 21, cells)); });
+  var totalRow = 8 + opt.dataRows.length;
+  rowsXml.push(rowXml(totalRow, 26, opt.totalCells));
+  if (opt.totalLabelSpan > 1)
+    merges.push('A' + totalRow + ':' + colLetter(opt.totalLabelSpan - 1) + totalRow);
+  var colsXml = opt.cols.map(function (c, i) {
+    return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + c.w + '" customWidth="1"/>';
+  }).join('');
+  var lastRef = colLetter(n - 1) + totalRow;
+  return {
+    totalRow: totalRow,
+    xml: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      + '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
+      + '<dimension ref="A1:' + lastRef + '"/>'
+      + '<sheetViews><sheetView workbookViewId="0" showGridLines="0">'
+      + '<pane ySplit="7" topLeftCell="A8" activePane="bottomLeft" state="frozen"/>'
+      + '<selection pane="bottomLeft" activeCell="A8" sqref="A8"/></sheetView></sheetViews>'
+      + '<sheetFormatPr defaultRowHeight="15"/>'
+      + '<cols>' + colsXml + '</cols>'
+      + '<sheetData>' + rowsXml.join('') + '</sheetData>'
+      + '<autoFilter ref="A7:' + colLetter(n - 1) + (totalRow - 1) + '"/>'
+      + '<mergeCells count="' + merges.length + '">'
+      + merges.map(function (m) { return '<mergeCell ref="' + m + '"/>'; }).join('')
+      + '</mergeCells>'
+      + '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="1"/>'
+      + '<pageMargins left="0.35" right="0.35" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>'
+      + '<printOptions horizontalCentered="1"/>'
+      + '</worksheet>'
   };
 }
-
-/* ================= 以下为浏览器 UI ================= */
-if (typeof document !== 'undefined') (function () {
-
-var LS_KEY = 'jigong_v1';
-var LS_BAK_KEY = 'jigong_v1_bak';      /* 本地双份冗余：备份键 */
-var LS_META_KEY = 'jigong_v1_meta';    /* 自动备份状态（上次时间/成败） */
-var LS_AGREE_KEY = 'jigong_notice_agreed_v1'; /* 用户须知已同意标记 */
-var noticeHasExistingData = false;     /* 本地已有旧数据=已安装用户，不弹须知 */
-var AUTO_BACKUP_NAME = '记工自动备份.json';
-var loadRecoveredFromBak = false, dataLostSuspect = false;
-var state = load();
-function isIosApp() {
-  return !!((window.AndroidBridge && AndroidBridge.isIOS)
-    || /iPhone|iPad|iPod/i.test(navigator.userAgent || ''));
-}
-/* iOS 删除自定义备份位置：启动即清旧位置与失效标记，固定默认 Documents */
-function clearIosCustomBackup() {
-  if (!isIosApp()) return;
-  var had = clearCustomBackupForIos(state, true);
-  var meta = loadMeta();
-  var metaDirty = !!(meta.lastAutoBackupDirFailed || meta.lastAutoBackupFailReason
-    || (meta.lastAutoBackupPlace && meta.lastAutoBackupPlace !== '本机 Documents'));
-  if (metaDirty) {
-    meta.lastAutoBackupDirFailed = false; meta.lastAutoBackupFailReason = '';
-    if (meta.lastAutoBackupPlace) meta.lastAutoBackupPlace = '本机 Documents';
-    try { localStorage.setItem(LS_META_KEY, JSON.stringify(meta)); } catch (e) {}
+/* 月份明细表数据 -> 工作表 opt。sec={title, rows, totals}，rows 为 dailyRows 行 */
+function xlsxMonthSheet(opt, sec) {
+  var showWage = opt.showWage !== false, showProject = !!opt.showProject;
+  var cols = [{ key: 'date', label: '日期', w: 14 }, { key: 'weekday', label: '星期', w: 9 },
+    { key: 'type', label: '类型', w: 13 }];
+  if (showProject) cols.push({ key: 'project', label: '项目', w: 16 });
+  cols.push({ key: 'gong', label: '个工', w: 10 }, { key: 'ot', label: '加班', w: 13 });
+  if (showWage) cols.push({ key: 'amount', label: '金额（元）', w: 16 });
+  cols.push({ key: 'note', label: '备注', w: 36 });
+  var idx = {};
+  cols.forEach(function (c, i) { idx[c.key] = i; });
+  var dataRows = sec.rows.map(function (r, ri) {
+    var alt = ri % 2 === 1 ? 1 : 0, cells = [];
+    var sun = r.weekday === '周日';
+    cells[idx.date] = { v: excelDateSerial(r.date), s: (sun ? 11 : 9) + alt };
+    cells[idx.weekday] = { v: String(r.weekday || '').replace('周', ''), t: 's', s: sun ? 15 + alt : 13 + alt };
+    if (r.rest && !r.hasWork) cells[idx.type] = { v: '休', t: 's', s: 15 + alt };
+    else if (r.kinds && r.kinds.length) cells[idx.type] = { v: r.kinds.join('、'), t: 's', s: 13 + alt };
+    else cells[idx.type] = { v: '—', t: 's', s: 17 + alt };
+    if (showProject) cells[idx.project] = r.projects && r.projects.length
+      ? { v: r.projects.join('、'), t: 's', s: 33 + alt } : { v: '—', t: 's', s: 17 + alt };
+    cells[idx.gong] = r.hasWork ? { v: round2(r.gong), s: 19 + alt } : { v: '—', t: 's', s: 17 + alt };
+    cells[idx.ot] = num(r.ot) > 0 ? { v: round2(r.ot), s: 21 + alt } : { v: '—', t: 's', s: 17 + alt };
+    if (showWage) {
+      if (r.hasWage) cells[idx.amount] = { v: round2(r.wage), s: 23 + alt };
+      else if (r.rest && !r.hasWork) cells[idx.amount] = { v: 0, s: 23 + alt };
+      else cells[idx.amount] = { v: '—', t: 's', s: 17 + alt };
+    }
+    cells[idx.note] = r.notes && r.notes.length
+      ? { v: r.notes.join('；'), t: 's', s: 25 + alt } : { s: 25 + alt };
+    return cells;
+  });
+  var first = 8, last = 7 + dataRows.length, totalRow = last + 1;
+  var t = sec.totals;
+  var totalCells = [];
+  totalCells[0] = { v: '合计', t: 's', s: 27 };
+  for (var i = 1; i < idx.gong; i++) totalCells[i] = { s: 31 };
+  totalCells[idx.gong] = { f: 'SUM(' + colLetter(idx.gong) + first + ':' + colLetter(idx.gong) + last + ')', v: round2(t.gong), s: 28 };
+  totalCells[idx.ot] = { f: 'SUM(' + colLetter(idx.ot) + first + ':' + colLetter(idx.ot) + last + ')', v: round2(t.ot), s: 29 };
+  if (showWage) totalCells[idx.amount] = { f: 'SUM(' + colLetter(idx.amount) + first + ':' + colLetter(idx.amount) + last + ')', v: round2(t.wage), s: 30 };
+  totalCells[idx.note] = { s: 31 };
+  var unsettled = round2(t.wage - t.jie - t.jiesuan);
+  var summary = [
+    { label: '总个工', style: 5, formula: colLetter(idx.gong) + totalRow, value: round2(t.gong) },
+    { label: '加班总小时', style: 6, formula: colLetter(idx.ot) + totalRow, value: round2(t.ot) }
+  ];
+  if (showWage) {
+    summary.push({ label: '本月工资', style: 7, formula: colLetter(idx.amount) + totalRow, value: round2(t.wage) });
+    summary.push({ label: '未结算', style: 7, value: unsettled });
   }
-  if (had) {
-    try {
-      var text = JSON.stringify(state);
-      localStorage.setItem(LS_BAK_KEY, text);
-      localStorage.setItem(LS_KEY, text);
-    } catch (e) {}
-  }
+  return {
+    name: sec.title, totalRow: totalRow, idx: idx,
+    sheet: {
+      title: opt.projLab + '　' + sec.title + ' 记工表', subtitle: opt.subtitle,
+      cols: cols, summary: summary, dataRows: dataRows,
+      totalCells: totalCells, totalLabelSpan: idx.gong
+    }
+  };
 }
-clearIosCustomBackup();
-/* 已有数据的老用户视为已同意并落标记；全新安装未同意才需要同意页 */
-var noticeAgreedFlag = false;
-try { noticeAgreedFlag = localStorage.getItem(LS_AGREE_KEY) === '1'; } catch (e) {}
-if (noticeHasExistingData && !noticeAgreedFlag) {
-  noticeAgreedFlag = true;
-  try { localStorage.setItem(LS_AGREE_KEY, '1'); } catch (e) {}
-}
-var needNoticeGate = shouldShowNotice(noticeHasExistingData, noticeAgreedFlag);
-var ui = {
-  tab: 'calendar',            /* calendar | stats | projects | mine */
-  calY: null, calM: null,     /* 日历当前年月 */
-  projTab: 'mine',            /* mine | team */
-  statsPreset: 'month', statsKind: '', statsProjType: '', statsProjId: '', statsWorker: '', statsView: 'total',
-  overlay: null               /* 当前浮层描述 */
-};
-(function initCal() { var t = new Date(); ui.calY = t.getFullYear(); ui.calM = t.getMonth() + 1; })();
-/* ================= 返回键导航栈 =================
-   优先级：弹窗 sheet > 二级页 overlay（记工/借支/项目设置/新建/流水，
-   按打开顺序逐层退回进入它的页面）> 底部 tab（退回上一个 tab）>
-   日历首页（2 秒内连按两次才退出，第一次提示）。安卓壳 onBackPressed
-   调用 window.handleBack()，返回 true=已处理不退出，false=允许退出。 */
-var workerCal = null; /* 工人日历页状态 {name, projectId, y, m} */
-var navStack = [];        /* 二级页栈：被当前二级页盖住的上一层 */
-var tabStack = [];        /* tab 访问历史 */
+/* 多月总计表：各月一行，公式引用各月表合计行 */
+function xlsxGrandSheet(opt, monthSheets, sections) {
+  var showWage = opt.showWage !== false;
+  var cols = [{ label: opt.firstColLabel || '月份', w: 18 }, { label: '总个工', w: 12 }, { label: '加班总小时', w: 14 }];
+  if (showWage) cols.push({ label: '工资（元）', w: 16 }, { label: '未结算（元）', w: 16 });
+  var dataRows = sections.map(function (sec, ri) {
+    var alt = ri % 2 === 1 ? 1 : 0, ms = monthSheets[ri], t = sec.totals;
+    var ref = "'" + ms.name.replace(/'/g, "''") + "'!";
+    var cells = [{ v: sec.title, t: 's', s: 33 + alt },
+      { f: ref + colLetter(ms.idx.gong) + ms.totalRow, v: round2(t.gong), s: 19 + alt },
+      { f: ref + colLetter(ms.idx.ot) + ms.totalRow, v: round2(t.ot), s: 21 + alt }];
+    if (showWage) {
+      cells.push({ f: ref + colLetter(ms.idx.amount) + ms.totalRow, v: round2(t.wage), s: 23 + alt });
+      cells.push({ v: round2(t.wage - t.jie - t.jiesuan), s: 23 + alt });
+    }
+    return cells;
+  });
+  var first = 8, last = 7 + dataRows.length, totalRow = last + 1;
+  var gt = { gong: 0, ot: 0, wage: 0, unsettled: 0 };
+  sections.forEach(function (sec) {
+    gt.gong = round2(gt.gong + sec.totals.gong); gt.ot = round2(gt.ot + sec.totals.ot);
+    gt.wage = round2(gt.wage + sec.totals.wage);

@@ -1,3 +1,204 @@
+        form.workChoice = 'rest'; form.restType = r.restType || '正常休息';
+        form.otChoice = 'none';
+      } else {
+        /* 回显按钮组：新记录按存的 choice，旧记录按个工数推断（1个工/选工天），金额不丢 */
+        if (r.workChoice === 'hours') { form.workChoice = 'hours'; form.workHoursVal = String(r.workHours || ''); }
+        else if (r.workChoice === 'half') { form.workChoice = 'half'; form.halfType = r.halfType || '上午'; }
+        else if (r.workChoice === 'gong') { form.workChoice = 'gong'; form.workGongVal = String(r.workGong || ''); }
+        else if (num(r.workGong) === 1) form.workChoice = 'one';
+        else { form.workChoice = 'gong'; form.workGongVal = String(r.workGong || ''); }
+        if (r.otChoice === 'gong') { form.otChoice = 'gong'; form.otGongVal = String(r.otGong || ''); }
+        else if (num(r.otHours) > 0) { form.otChoice = 'hours'; form.otHoursVal = String(r.otHours); }
+        else form.otChoice = 'none';
+      }
+    }
+  }
+  if (state.role !== 'leader' && !form.editId) form.worker = ''; /* 工人身份新建只记本人，防预置工人泄漏 */
+  renderForm();
+}
+function formProject() { return projById(form.projectId) || state.projects[0]; }
+function collectForm() {
+  if (!form) return;
+  var g = function (id) { var el = document.getElementById(id); return el ? el.value : null; };
+  ['liangName', 'qty', 'unit', 'unitPrice', 'amount', 'note'].forEach(function (k) {
+    var v = g('f-' + k); if (v !== null) form[k] = v;
+  });
+}
+function formCalc() {
+  var p = formProject();
+  if (form.mode === 'jie') return { amount: round2(num(form.amount)) };
+  if (form.kind === 'liang') return { amount: liangAmount(form.qty, form.unitPrice) };
+  var std = p[form.kind];
+  var c = workCalc(std, {
+    choice: form.workChoice, gong: form.workGongVal, hours: form.workHoursVal, half: form.halfType,
+    otChoice: form.otChoice, otGong: form.otGongVal, otHours: form.otHoursVal
+  });
+  c.std = std;
+  return c;
+}
+function dateLabel(dates) {
+  if (dates.length === 1) {
+    var s = dates[0], p = s.split('-');
+    return p[0] + '年' + Number(p[1]) + '月' + Number(p[2]) + '日' + (s === todayStr() ? '·今天' : '');
+  }
+  return '已选 ' + dates.length + ' 天';
+}
+function renderForm() {
+  var p = formProject();
+  var isJie = form.mode === 'jie';
+  var calc = formCalc();
+  var head = '<div class="ov-head"><div class="ov-title-row">'
+    + '<button class="x-btn" data-act="close-overlay">×</button>'
+    + '<div class="ov-tabs">'
+    +   '<button data-act="form-mode" data-v="record" class="' + (!isJie ? 'on' : '') + '">记工</button>'
+    +   '<button data-act="form-mode" data-v="jie" class="' + (isJie ? 'on' : '') + '">记借支/结算</button>'
+    + '</div><div style="width:40px"></div></div></div>';
+  var common = '<div class="form-card">'
+    + '<button class="field" data-act="form-project"><span class="fl"><span class="ic">⬡</span>项目</span>'
+    +   '<span class="fv">' + esc(p.name) + '</span><span class="chev">›</span></button>'
+    + '<button class="field" data-act="form-date"><span class="fl"><span class="ic">◷</span>日期</span>'
+    +   '<span class="fv">' + dateLabel(form.dates) + '</span>'
+    +   '<span class="hint-r">' + (form.editId ? '' : '可多选') + ' ›</span></button>'
+    + ((state.role === 'leader' && (p.workers.length || rosterNames().length))
+      ? '<button class="field" data-act="form-worker"><span class="fl"><span class="ic">👤</span>工人</span>'
+        + '<span class="fv">' + esc(form.worker || '请选择工人（可选）') + '</span><span class="chev">›</span></button>'
+      : '')
+    + '</div>';
+  var body = '';
+  if (isJie) {
+    body = '<div class="kind-tabs">'
+      + '<button data-act="form-jiekind" data-v="jie" class="' + (form.jieKind === 'jie' ? 'on' : '') + '">借支</button>'
+      + '<button data-act="form-jiekind" data-v="jiesuan" class="' + (form.jieKind === 'jiesuan' ? 'on' : '') + '">结算</button></div>'
+      + '<div class="big-amount"><div class="lab">本次' + (form.jieKind === 'jie' ? '借支' : '结算') + '金额</div>'
+      + '<div class="in-row"><span class="yen">¥</span>'
+      + '<input id="f-amount" type="number" inputmode="decimal" placeholder="0.00" value="' + esc(form.amount) + '"></div></div>'
+      + '<div class="sec-lab">本次' + (form.jieKind === 'jie' ? '借支' : '结算') + '属于 (选填)</div>'
+      + '<div class="radio-grid">' + JIE_CATS.map(function (c) {
+          return '<button data-act="form-cat" data-v="' + c + '" class="' + (form.category === c ? 'on' : '') + '">'
+            + '<span class="dot"></span>' + c + '</button>';
+        }).join('') + '</div>';
+  } else {
+    body = '<div class="kind-tabs">'
+      + ['dian', 'bao', 'liang'].map(function (k) {
+          return '<button data-act="form-kind" data-v="' + k + '" class="' + (form.kind === k ? 'on' : '') + '">' + KIND_LABEL[k] + '</button>';
+        }).join('') + '</div>';
+    if (form.kind === 'liang') {
+      body += '<div class="form-card" style="margin-top:10px">'
+        + fieldInput('工量名称', 'f-liangName', form.liangName, '如：砌砖、绑钢筋', 'text')
+        + fieldInput('数量', 'f-qty', form.qty, '请输入数量', 'number')
+        + fieldInput('单位', 'f-unit', form.unit, '如：个、㎡、米、吨', 'text')
+        + fieldInput('单价(元)', 'f-unitPrice', form.unitPrice, '请输入单价', 'number')
+        + '</div>'
+        + '<div class="calc-line" id="calc-line">' + calcText(calc) + '</div>';
+    } else {
+      body += workOptHtml(p);
+    }
+  }
+  body += '<div class="form-card" style="margin-top:10px">'
+    + '<div class="field"><span class="fl"><span class="ic">▤</span>备注</span><span class="fv">'
+    + '<input id="f-note" type="text" placeholder="请输入" value="' + esc(form.note) + '"></span></div></div>'
+    + '<div class="form-card"><div class="sec-lab" style="padding-bottom:0"><span class="gray">▦</span> 照片</div>'
+    + '<div class="photo-box"><div class="photo-tip">律师提醒：记工时最好能拍摄工作照片</div>'
+    + '<div class="photo-row">'
+    + (form.photo
+        ? '<img class="photo-thumb" src="' + form.photo + '" alt="工作照片"><button class="photo-del" data-act="form-photo-del">删除照片</button>'
+        : '<button class="photo-add" data-act="form-photo"><span class="plus">+</span>添加图片<span class="badge">留证</span></button>')
+    + '</div></div></div>'
+    + (form.editId ? '<div style="padding:6px 16px 18px"><button class="link-btn danger" data-act="form-delete-record" style="font-size:15px">删除这条记录</button></div>' : '<div style="height:14px"></div>')
+    + '<input type="file" id="photo-file" class="hidden-file" accept="image/*">';
+  var foot = '<div class="ov-foot">'
+    + (form.editId ? '' : '<button class="btn-plain" data-act="form-save-again">保存 并再记一笔</button>')
+    + '<button class="btn-primary" data-act="form-save">保存</button></div>';
+  var ov = $('#overlay');
+  ov.innerHTML = head + '<div class="ov-body">' + common + body + '</div>' + foot;
+  ov.classList.add('show'); animateOverlayIfPending();
+  ui.overlay = 'form';
+  var pf = $('#photo-file');
+  if (pf) pf.addEventListener('change', onPhotoPick);
+}
+function fieldInput(label, id, value, placeholder, type) {
+  return '<div class="field"><span class="fl">' + label + '</span><span class="fv">'
+    + '<input id="' + id + '" type="' + type + '"' + (type === 'number' ? ' inputmode="decimal"' : '')
+    + ' placeholder="' + placeholder + '" value="' + esc(value) + '"></span></div>';
+}
+function calcText(calc) {
+  if (form.mode === 'jie') return '';
+  if (form.kind === 'liang')
+    return '金额 = ' + fmtNum(num(form.qty)) + ' ' + esc(form.unit || '') + ' × ' + fmtNum(num(form.unitPrice))
+      + ' 元 = <b>¥' + fmtMoney(calc.amount) + '</b>' + (form.dates.length > 1 ? '（每天各记一笔）' : '');
+  if (calc.rest) return '休息（' + esc(form.restType || '正常休息') + '），工钱 ¥0';
+  return '上班 ' + workFormulaText(calc.std, calc, form.otChoice)
+    + '，共 <b>¥' + fmtMoney(calc.amount) + '</b>' + (form.dates.length > 1 ? '（每天各记一笔）' : '');
+}
+function refreshCalc() {
+  collectForm();
+  var calc = formCalc();
+  var amt = $('#wage-amt');
+  if (amt) amt.textContent = calc.amount.toFixed(2);
+  var el = $('#calc-line');
+  if (el) el.innerHTML = calcText(calc);
+}
+/* 照片式按钮组：上班 [1个工][选工天][选小时][休息] / [上下午]；加班 [无加班][选工天][选小时] */
+function optBtn(act, v, label, on, disabled) {
+  return '<button class="opt-btn' + (on ? ' on' : '') + '" data-act="' + act + '" data-v="' + v + '"'
+    + (disabled ? ' disabled' : '') + '>' + label + '</button>';
+}
+function workOptHtml(p) {
+  var std = p[form.kind], calc = formCalc(), rest = form.workChoice === 'rest';
+  var gongLab = form.workChoice === 'gong' && form.workGongVal ? fmtNum(num(form.workGongVal)) + '个工' : '选工天 ✎';
+  var hoursLab = form.workChoice === 'hours' && form.workHoursVal ? num(form.workHoursVal).toFixed(1) + '小时' : '选小时 ↕';
+  var restLab = rest ? esc(form.restType || '休息') : '休息';
+  var halfLab = form.workChoice === 'half' && form.halfType ? esc(form.halfType) : '上下午 ↕';
+  var otGongLab = form.otChoice === 'gong' && form.otGongVal ? fmtNum(num(form.otGongVal)) + '个工' : '选工天 ✎';
+  var otHoursLab = form.otChoice === 'hours' && form.otHoursVal ? num(form.otHoursVal).toFixed(1) + '小时' : '选小时 ↕';
+  return '<div class="form-card" style="margin-top:10px">'
+    + '<div class="work-sec"><div class="sec-title">上班</div><div class="opt-grid">'
+    +   optBtn('form-work-choice', 'one', '1个工', form.workChoice === 'one')
+    +   optBtn('form-work-choice', 'gong', gongLab, form.workChoice === 'gong')
+    +   optBtn('form-work-choice', 'hours', hoursLab, form.workChoice === 'hours')
+    +   optBtn('form-work-choice', 'rest', restLab, rest)
+    +   optBtn('form-work-choice', 'half', halfLab, form.workChoice === 'half')
+    + '</div></div>'
+    + '<div class="work-sec"><div class="sec-title">加班</div><div class="opt-grid">'
+    +   optBtn('form-ot-choice', 'none', '无加班', rest || form.otChoice === 'none', rest)
+    +   optBtn('form-ot-choice', 'gong', otGongLab, !rest && form.otChoice === 'gong', rest)
+    +   optBtn('form-ot-choice', 'hours', otHoursLab, !rest && form.otChoice === 'hours', rest)
+    + '</div></div>'
+    + '<button class="wage-row" data-act="form-std"><span class="wage-l"><span class="yen-ic">¥</span>工钱'
+    +   '<b id="wage-amt">' + calc.amount.toFixed(2) + '</b></span>'
+    +   '<span class="wage-std">上班 ' + fmtNum(std.price) + '元/个工<br>加班 '
+    +   (std.otMode === 'hour' ? fmtNum(std.otHourPrice) + '元/小时' : fmtNum(std.otHours) + '小时/个工')
+    +   '</span><span class="chev">›</span></button>'
+    + '</div>'
+    + '<div class="calc-line" id="calc-line">' + calcText(calc) + '</div>';
+}
+/* 选工天 / 选小时 / 休息类型 / 上下午 sheet */
+var pickTarget = null; /* {kind:'gong'|'hours', target:'work'|'ot'} */
+function openGongSheet(target) {
+  collectForm();
+  pickTarget = { kind: 'gong', target: target };
+  var cur = target === 'ot' ? form.otGongVal : form.workGongVal;
+  var chips = [0.5, 1, 1.5, 2, 2.5, 3].map(function (v) {
+    return '<button class="pick-btn' + (num(cur) === v ? ' on' : '') + '" data-act="pick-chip" data-v="' + v + '">'
+      + fmtNum(v) + '个工</button>';
+  }).join('');
+  openSheet(sheetHead(target === 'ot' ? '请选择加班工天' : '请选择上班工天')
+    + '<div class="sh-body"><div class="pick-input"><input id="pick-input" type="number" inputmode="decimal"'
+    + ' placeholder="输入个工 ✎" value="' + esc(cur) + '"></div>'
+    + '<div class="pick-grid cols3">' + chips + '</div></div>'
+    + '<div class="sh-foot"><button class="btn-primary" data-act="pick-ok">确定</button></div>');
+}
+function openHoursSheet(target) {
+  collectForm();
+  pickTarget = { kind: 'hours', target: target };
+  var cur = target === 'ot' ? form.otHoursVal : form.workHoursVal;
+  var chips = '';
+  for (var v = 0.5; v <= 24.01; v += 0.5) {
+    var val = Math.round(v * 10) / 10;
+    chips += '<button class="pick-btn' + (num(cur) === val ? ' on' : '') + '" data-act="pick-chip" data-v="' + val + '">'
+      + val.toFixed(1) + '小时</button>';
+  }
+  openSheet(sheetHead(target === 'ot' ? '请选择加班时长' : '请选择上班时长')
     + '<div class="sh-body"><div class="pick-input"><input id="pick-input" type="number" inputmode="decimal"'
     + ' placeholder="输入小时 ✎" value="' + esc(cur) + '"></div>'
     + '<div class="pick-grid">' + chips + '</div></div>'
@@ -103,14 +304,19 @@ function saveForm(again) {
     openForm(keep);
   } else { popOverlay(); }
 }
-function closeOverlay() {
+function closeOverlay(skipAnim) {
   var ov = $('#overlay');
   var was = ov.classList.contains('show');
+  if (was && !skipAnim && backAnimEnabled()) {
+    /* 直接关闭二级页同样向右滑出（克隆层），状态立即清理 */
+    spawnBackExitClone(ov, 0, 1, false);
+    skipAnim = true;
+  }
   ov.classList.remove('show');
   ui.overlay = null; form = null;
   navStack = []; currentScreen = null;
   pendingOverlayAnim = 0;
-  if (was && ov.innerHTML && ov.animate
+  if (was && !skipAnim && ov.innerHTML && ov.animate
       && !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) {
     /* 返回左滑出：短暂保留画面滑出淡出，不挡下层点击，完事彻底清除无残影 */
     var tok = ++overlayExitToken;
@@ -128,7 +334,8 @@ function closeOverlay() {
       a.onfinish = done; a.oncancel = done;
     } catch (e) { ov.style.display = ''; ov.style.pointerEvents = ''; ov.innerHTML = ''; }
   } else {
-    ov.style.display = ''; ov.style.pointerEvents = ''; ov.innerHTML = '';
+    ov.style.display = ''; ov.style.pointerEvents = ''; ov.style.transform = '';
+    ov.classList.remove('back-dragging'); ov.innerHTML = '';
   }
 }
 
@@ -495,7 +702,7 @@ document.addEventListener('click', function (ev) {
     case 'cal-day': openDaySheet(el.dataset.date); break;
     case 'day-record': closeSheet(); openForm({ mode: 'record', dates: [el.dataset.date], projectId: defaultFormProjectId() }); break;
     case 'day-jie': closeSheet(); openForm({ mode: 'jie', dates: [el.dataset.date], projectId: defaultFormProjectId() }); break;
-    case 'share-month': openPdfShare('calendar'); break;
+    case 'share-month': openDocShare('calendar'); break;
 
     /* 统计 */
     case 'stats-view': ui.statsView = v; render(); break;
@@ -538,7 +745,8 @@ document.addEventListener('click', function (ev) {
     case 'unsettled-info':
       confirmSheet('未结算怎么算', '未结算 = 累计工钱（点工+包工+工量）− 借支 − 结算，不受上方时间范围限制。', '知道了', function () { closeSheet(); });
       break;
-    case 'share-stats': openPdfShare('stats'); break;
+    case 'share-stats': openDocShare('stats'); break;
+    case 'doc-format': openPdfShare(currentScreen && currentScreen.source, false, v); break;
     case 'pdfshare-wage': pdfShare.showWage = v === 'show'; renderPdfShare(); break;
     case 'pdfshare-quick':
       pdfShare.quick = v;
@@ -621,37 +829,3 @@ document.addEventListener('click', function (ev) {
     }
     case 'proj-rename':
       inputSheet('项目名称', '项目名称', editingProject.name, '请输入项目名称', function (val) {
-        if (!val) { toast('名称不能为空'); return; }
-        editingProject.name = val; save(); closeSheet();
-        openProjectSettings(editingProject.id, true);
-      }); break;
-    case 'proj-std': {
-      var nmEl = $('#np-name'); if (nmEl) editingProject.name = nmEl.value;
-      var inForm = ui.overlay === 'form';
-      var proj = inForm ? formProject() : editingProject;
-      openStdSheet(proj, el.dataset.kind, function () {
-        if (inForm) renderForm();
-        else if (ui.overlay === 'new-project') renderNewProject();
-        else openProjectSettings(editingProject.id, true);
-      }); break;
-    }
-    case 'form-std': {
-      collectForm();
-      openStdSheet(formProject(), form.kind, function () { renderForm(); });
-      break;
-    }
-    case 'std-otmode':
-      collectStd();
-      stdEdit.draft.otMode = stdEdit.draft.otMode === 'hour' ? 'gong' : 'hour';
-      if (stdEdit.draft.otMode === 'hour' && !(stdEdit.draft.otHourPrice > 0))
-        stdEdit.draft.otHourPrice = stdEdit.draft.otHours > 0
-          ? round2(stdEdit.draft.price / stdEdit.draft.otHours) : 0;
-      renderStdSheet(); break;
-    case 'std-ok': {
-      collectStd();
-      var d = stdEdit.draft;
-      if (!(d.hours > 0) || !(d.price > 0)) { toast('上班小时和金额要大于 0'); break; }
-      if (d.otMode === 'gong' && !(d.otHours > 0)) { toast('加班折工小时要大于 0'); break; }
-      if (d.otMode === 'hour' && !(d.otHourPrice > 0)) { toast('加班小时价要大于 0'); break; }
-      stdEdit.project[stdEdit.kind] = d;
-      if (projById(stdEdit.project.id)) save();
